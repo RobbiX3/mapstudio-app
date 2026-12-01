@@ -37,6 +37,7 @@
   const nodeById = (m, id) => m.nodes.find((n) => n.id === id);
   const cam = () => (cams[S.mapId] = cams[S.mapId] || { x: 0, y: 0, k: 1, set: false });
   const groups = () => { const g = []; S.p.maps.forEach((m) => m.nodes.forEach((n) => n.group && !g.includes(n.group) && g.push(n.group))); return g; };
+  const mapGroups = (m) => { const g = []; (m ? m.nodes : []).forEach((n) => n.group && !g.includes(n.group) && g.push(n.group)); return g; };
   const gcol = (name) => { if (!name) return NEUTRAL; const i = groups().indexOf(name); return PAL[(i < 0 ? 0 : i) % PAL.length]; };
   const mapColor = (i) => PAL[i % PAL.length][1];
 
@@ -751,8 +752,14 @@
   function groupInput(val, onchange) {
     const w = H("div"); const inp = H("input"); inp.type = "text"; inp.value = val; inp.setAttribute("list", "grps"); inp.placeholder = "es. Struttura, Funzione…";
     const dl = H("datalist"); dl.id = "grps"; groups().forEach((g) => dl.append(Object.assign(document.createElement("option"), { value: g }))); inp.onchange = () => onchange(inp.value.trim());
-    const sw = H("div", "swatches"); sw.style.marginTop = "8px"; groups().forEach((g) => { const c = H("div", "sw" + (g === val ? " on" : "")); c.style.background = gcol(g)[0]; c.style.borderColor = g === val ? "var(--ink)" : gcol(g)[1]; c.title = g; c.onclick = () => { inp.value = g; onchange(g); }; sw.append(c); });
-    w.append(inp, dl, sw); return w;
+    const local = mapGroups(curMap()).slice(0, 12);
+    w.append(inp, dl);
+    if (local.length) {
+      const sw = H("div", "swatches"); sw.style.marginTop = "8px";
+      local.forEach((g) => { const c = H("div", "sw" + (g === val ? " on" : "")); c.style.background = gcol(g)[0]; c.style.borderColor = g === val ? "var(--ink)" : gcol(g)[1]; c.title = g; c.onclick = () => { inp.value = g; onchange(g); }; sw.append(c); });
+      w.append(sw);
+    }
+    return w;
   }
   function mapPanel(R_, head, m) {
     head(m.title, m.nodes.length + " concetti · " + m.links.length + " frasi");
@@ -760,8 +767,8 @@
     s.append(H("label", "f", "Domanda guida")); const q = H("textarea"); q.rows = 2; q.value = m.question; q.placeholder = "Che cosa deve spiegare questa mappa?"; q.onchange = () => { m.question = q.value.trim(); commit(); }; s.append(q); R_.append(s);
     const l = H("div", "sec"); l.append(H("h4", "", "Controlli"));
     MS.lint(m).forEach(([lv, msg]) => l.append(H("div", "lint " + lv, "<span class='ic'>" + MS.icon(lv === "OK" ? "check" : lv === "INFO" ? "info" : "alert", 16) + "</span><span>" + esc(msg) + "</span>"))); R_.append(l);
-    const g = H("div", "sec"); g.append(H("h4", "", "Gruppi e colori")); if (!groups().length) g.append(H("div", "kv", "Nessun gruppo: assegnane uno ai concetti per colorarli."));
-    const sw = H("div"); groups().forEach((gr) => sw.append(H("div", "lint OK", "<span class='sw' style='width:14px;height:14px;background:" + gcol(gr)[0] + ";border-color:" + gcol(gr)[1] + ";flex:none'></span><span>" + esc(gr) + "</span>"))); g.append(sw); R_.append(g);
+    const g = H("div", "sec"); g.append(H("h4", "", "Gruppi e colori")); const mgs = mapGroups(m); if (!mgs.length) g.append(H("div", "kv", "Nessun gruppo: assegnane uno ai concetti per colorarli."));
+    const sw = H("div"); mgs.forEach((gr) => sw.append(H("div", "lint OK", "<span class='sw' style='width:14px;height:14px;background:" + gcol(gr)[0] + ";border-color:" + gcol(gr)[1] + ";flex:none'></span><span>" + esc(gr) + "</span>"))); g.append(sw); R_.append(g);
     const x = H("div", "sec"); x.append(H("h4", "", "Collegamenti con altre mappe"));
     const mine = S.p.crossLinks.filter((c) => c.a.m === m.id || c.b.m === m.id);
     if (!mine.length) x.append(H("div", "kv", "Nessuno: accetta i suggerimenti a sinistra o crea un collegamento da un concetto."));
@@ -775,10 +782,6 @@
     const tree = S.tree, by = MS.byId(m);
     const gc = gcol(n.group);
     head(n.label || "(senza testo)", "<span class='tag' style='border-color:" + (m.root === n.id ? ROOTC[0] : gc[1]) + "'>" + (m.root === n.id ? "radice" : esc(n.group || "senza gruppo")) + "</span>" + ((tree.children[n.id] || []).length ? (tree.children[n.id].length + " figli") : ""));
-    const s = H("div", "sec");
-    s.append(H("label", "f", "Concetto")); const t = H("input"); t.type = "text"; t.value = n.label; t.onchange = () => { n.label = t.value.trim() || n.label; MS.size(m, n); build(); paintSel(); commit(); }; s.append(t);
-    s.append(H("label", "f", "Gruppo")); s.append(groupInput(n.group, (v) => { n.group = v; build(); paintSel(); commit(); }));
-    R_.append(s);
     const d = H("div", "sec"); const hd = H("h4", "", "Dettagli");
     const hasDet = String(n.detail).trim().length > 0;
     const bx = H("button", "ib sm", MS.icon("expand", 16)); bx.title = "Apri l'editor grande"; bx.setAttribute("aria-label", "Apri l'editor grande"); bx.style.marginLeft = "auto"; bx.onclick = () => openDetailDialog(n.id);
@@ -796,6 +799,10 @@
       body.querySelectorAll("a.wl").forEach((a) => (a.onclick = () => wikiJump(a.dataset.wl))); d.append(body);
     }
     R_.append(d);
+    const s = H("div", "sec");
+    s.append(H("label", "f", "Concetto")); const t = H("input"); t.type = "text"; t.value = n.label; t.onchange = () => { n.label = t.value.trim() || n.label; MS.size(m, n); build(); paintSel(); commit(); }; s.append(t);
+    s.append(H("label", "f", "Gruppo")); s.append(groupInput(n.group, (v) => { n.group = v; build(); paintSel(); commit(); }));
+    R_.append(s);
     // frasi
     const sn = H("div", "sec"); sn.append(H("h4", "", "Frasi che lo riguardano"));
     const rel = m.links.filter((l) => l.from === n.id || l.to === n.id); if (!rel.length) sn.append(H("div", "kv", "Nessun collegamento."));
