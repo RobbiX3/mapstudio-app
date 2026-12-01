@@ -118,6 +118,45 @@
     const k = clamp(c.k * f, 0.1, 3.5), r = k / c.k, to = { x: cx - (cx - c.x) * r, y: cy - (cy - c.y) * r, k };
     if (animate) animCam(to, 200); else { Object.assign(c, to); applyCam(); }
   }
+  /** Abilita pinch-to-zoom e scorrimento a due dita su una vista SVG (#svg / #ov). */
+  function attachPinch(target, getCam, apply, minK, maxK, onStart) {
+    const ptrs = new Map();
+    let st = null;
+    const pair = () => { const a = [...ptrs.values()]; return [a[0], a[1]]; };
+    const midDist = (p1, p2, r) => ({
+      cx: (p1.x + p2.x) / 2 - r.left,
+      cy: (p1.y + p2.y) / 2 - r.top,
+      dist: Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1,
+    });
+    target.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (ptrs.size === 2) {
+        onStart && onStart();
+        const r = target.getBoundingClientRect(), c = getCam();
+        if (!c) return;
+        const [p1, p2] = pair(), md = midDist(p1, p2, r);
+        st = { dist: md.dist, k0: c.k, wx: (md.cx - c.x) / c.k, wy: (md.cy - c.y) / c.k };
+      }
+    }, true);
+    window.addEventListener("pointermove", (e) => {
+      if (!ptrs.has(e.pointerId)) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!st || ptrs.size < 2) return;
+      const r = target.getBoundingClientRect(), c = getCam();
+      if (!c) return;
+      const [p1, p2] = pair(), md = midDist(p1, p2, r);
+      const k = clamp(st.k0 * (md.dist / st.dist), minK, maxK);
+      c.k = k; c.x = md.cx - st.wx * k; c.y = md.cy - st.wy * k;
+      apply();
+    }, true);
+    const end = (e) => { ptrs.delete(e.pointerId); if (ptrs.size < 2) st = null; };
+    window.addEventListener("pointerup", end, true);
+    window.addEventListener("pointercancel", end, true);
+    target.addEventListener("gesturestart", (e) => e.preventDefault());
+    target.addEventListener("gesturechange", (e) => e.preventDefault());
+    return () => !!st;
+  }
   function centerOn(id, k, animate) {
     const n = nodeById(curMap(), id); if (!n) return; const c = cam(); const kk = k || Math.max(c.k, 0.95);
     const right = app.dataset.right === "open" ? 0 : 0;
@@ -325,8 +364,20 @@
     editNode(n.id, { isNew: true, thenLink: l && l.id });
   }
 
-  /* ── interazione con il mouse ── */
+  /* ── interazione con il mouse / tocco ── */
   let drag = null;
+  function cancelMapDrag() {
+    if (!drag) return;
+    if (drag.type === "box") drag.rect.remove();
+    else if (drag.type === "connect") { drag.line.remove(); paintSel(); }
+    else if (drag.type === "node" && drag.moved) {
+      const m = curMap();
+      Object.keys(drag.start).forEach((i) => { const n = nodeById(m, i); if (n) { n.x = drag.start[i].x; n.y = drag.start[i].y; } });
+      updateGeom(); drawMini();
+    }
+    drag = null; svg.classList.remove("panning");
+  }
+  const isPinchingSvg = attachPinch(svg, cam, applyCam, 0.1, 3.5, cancelMapDrag);
   svg.addEventListener("pointerdown", onDown);
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
@@ -342,12 +393,12 @@
     m.links.forEach((l) => { const r = R.edges[l.id]; if (r) r.g.classList.toggle("flow", !!id && (l.from === id || l.to === id)); });
   }
   function onDown(e) {
-    if (S.view !== "map" || e.button === 2) return;
+    if (S.view !== "map" || e.button === 2 || isPinchingSvg()) return;
     closeInline(true); hideMenu();
     const t = e.target, m = curMap(); if (!m) return;
     const nodeG = t.closest(".n"), labG = t.closest(".lab"), port = t.closest(".port"), edge = t.closest(".edge"), badge = t.closest(".badge"), fold = t.closest(".fold"), info = t.closest(".info");
     const p = toWorld(e);
-    svg.setPointerCapture && e.pointerId != null && svg.setPointerCapture(e.pointerId);
+    try { svg.setPointerCapture && e.pointerId != null && svg.setPointerCapture(e.pointerId); } catch (ex) { }
     if (e.button === 1 || S.tool === "pan" || S.space) { drag = { type: "pan", sx: e.clientX, sy: e.clientY, c0: { ...cam() } }; svg.classList.add("panning"); return; }
     if (port) {
       const id = [...S.sel][0];
@@ -381,7 +432,7 @@
     drag = { type: "pan", sx: e.clientX, sy: e.clientY, c0: { ...cam() }, bg: true, moved: false }; svg.classList.add("panning");
   }
   function onMove(e) {
-    if (!drag) return;
+    if (!drag || isPinchingSvg()) return;
     if (e.pointerType === "mouse" && e.buttons === 0) { onUp(e); return; }          // il mouse non è più premuto: chiudi il gesto
     const m = curMap(); const p = toWorld(e);
     if (drag.type === "pan") { const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy; if (Math.hypot(dx, dy) > 3) drag.moved = true; const c = cam(); c.x = drag.c0.x + dx; c.y = drag.c0.y + dy; applyCam(); }
@@ -788,6 +839,7 @@
 
   /* ── panoramica: come sono collegate le mappe ── */
   const ov = $("#ov");
+  const isPinchingOv = attachPinch(ov, () => ov._cam, () => ov._apply && ov._apply(), 0.2, 2.5, () => { ov.onpointermove = null; ov.onpointerup = null; ov._cancelCardDrag && ov._cancelCardDrag(); });
   function ovPositions() {
     const n = S.p.maps.length; S.p.maps.forEach((m, i) => { if (!m.ov) { const a = (i / n) * Math.PI * 2 - Math.PI / 2, r = Math.max(180, n * 55); m.ov = { x: Math.cos(a) * r * 1.35, y: Math.sin(a) * r }; } });
   }
@@ -814,19 +866,19 @@
       const s = el("text", { x: 22, y: Hh - 14, "font-size": 12, fill: "var(--muted)" }, gg); s.textContent = m.nodes.length + " concetti · " + m.links.length + " frasi"; s.style.fill = "var(--muted)";
       const nx = S.p.crossLinks.filter((x) => x.a.m === m.id || x.b.m === m.id).length; if (nx) { const b = el("g", { transform: `translate(${W - 8},4)` }, gg); el("circle", { r: 11, fill: "var(--accent2)" }, b); const tt = el("text", { "text-anchor": "middle", y: 4, "font-size": 11, "font-weight": 700, fill: "#fff" }, b); tt.textContent = nx; }
       let dr = null;
-      gg.addEventListener("pointerdown", (e) => { e.stopPropagation(); dr = { x: e.clientX, y: e.clientY, ox: m.ov.x, oy: m.ov.y, moved: false }; gg.setPointerCapture(e.pointerId); S.selMap = m.id; S.ovSel = null; ov.querySelectorAll(".map").forEach((q) => q.classList.toggle("sel", q.dataset.id === m.id)); renderRight(); openRight(); });
-      gg.addEventListener("pointermove", (e) => { if (!dr) return; const dx = (e.clientX - dr.x) / c.k, dy = (e.clientY - dr.y) / c.k; if (Math.hypot(dx, dy) > 3) dr.moved = true; if (!dr.moved) return; m.ov.x = dr.ox + dx; m.ov.y = dr.oy + dy; gg.setAttribute("transform", `translate(${m.ov.x - W / 2},${m.ov.y - Hh / 2})`); drawEdges(); });
+      gg.addEventListener("pointerdown", (e) => { if (isPinchingOv()) return; e.stopPropagation(); dr = { x: e.clientX, y: e.clientY, ox: m.ov.x, oy: m.ov.y, moved: false }; gg.setPointerCapture(e.pointerId); ov._cancelCardDrag = () => { if (dr && dr.moved) { m.ov.x = dr.ox; m.ov.y = dr.oy; gg.setAttribute("transform", `translate(${m.ov.x - W / 2},${m.ov.y - Hh / 2})`); drawEdges(); } dr = null; }; S.selMap = m.id; S.ovSel = null; ov.querySelectorAll(".map").forEach((q) => q.classList.toggle("sel", q.dataset.id === m.id)); renderRight(); openRight(); });
+      gg.addEventListener("pointermove", (e) => { if (!dr || isPinchingOv()) return; const dx = (e.clientX - dr.x) / c.k, dy = (e.clientY - dr.y) / c.k; if (Math.hypot(dx, dy) > 3) dr.moved = true; if (!dr.moved) return; m.ov.x = dr.ox + dx; m.ov.y = dr.oy + dy; gg.setAttribute("transform", `translate(${m.ov.x - W / 2},${m.ov.y - Hh / 2})`); drawEdges(); });
       gg.addEventListener("pointerup", () => { if (dr && dr.moved) commit(); dr = null; });
       gg.addEventListener("dblclick", () => { setView("map", true); setMap(m.id); });
     });
     drawEdges();
-    const apply = () => g.setAttribute("transform", `translate(${c.x},${c.y}) scale(${c.k})`);
+    const apply = (ov._apply = () => g.setAttribute("transform", `translate(${c.x},${c.y}) scale(${c.k})`));
     if (!c.set) { const xs = maps.map((m) => m.ov.x), ys = maps.map((m) => m.ov.y); const x0 = Math.min(...xs) - W, x1 = Math.max(...xs) + W, y0 = Math.min(...ys) - Hh * 2, y1 = Math.max(...ys) + Hh * 2; const w = ov.clientWidth || 900, h = ov.clientHeight || 600; c.k = clamp(Math.min(w / (x1 - x0), h / (y1 - y0)), 0.3, 1.2); c.x = w / 2 - ((x0 + x1) / 2) * c.k; c.y = h / 2 - ((y0 + y1) / 2) * c.k; c.set = true; }
     apply();
     const t = el("text", { x: 22, y: 34, "font-size": 20, "font-weight": 700, fill: "var(--ink)" }, ov); t.textContent = "Come sono collegate le mappe"; t.style.fill = "var(--ink)";
     const t2 = el("text", { x: 22, y: 56, "font-size": 13 }, ov); t2.textContent = "Il numero sulle linee conta i concetti in comune o collegati. Trascina le mappe, doppio clic per aprirle, clic su una linea per vedere i concetti."; t2.style.fill = "var(--muted)";
-    ov.onpointerdown = (e) => { if (e.target.closest(".map") || e.target.closest(".link")) return; const d = { x: e.clientX, y: e.clientY, cx: c.x, cy: c.y, moved: false }; ov.setPointerCapture(e.pointerId); ov.onpointermove = (ev) => { if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 3) d.moved = true; c.x = d.cx + ev.clientX - d.x; c.y = d.cy + ev.clientY - d.y; apply(); }; ov.onpointerup = () => { ov.onpointermove = null; if (!d.moved) { S.selMap = null; S.ovSel = null; ov.querySelectorAll(".map").forEach((q) => q.classList.remove("sel")); renderRight(); } }; };
-    ov.onwheel = (e) => { e.preventDefault(); const r = ov.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, k = clamp(c.k * Math.exp(-e.deltaY * 0.0016), 0.2, 2.5), q = k / c.k; c.x = mx - (mx - c.x) * q; c.y = my - (my - c.y) * q; c.k = k; apply(); };
+    ov.onpointerdown = (e) => { if (isPinchingOv() || e.target.closest(".map") || e.target.closest(".link")) return; const d = { x: e.clientX, y: e.clientY, cx: c.x, cy: c.y, moved: false }; ov.setPointerCapture(e.pointerId); ov.onpointermove = (ev) => { if (isPinchingOv()) return; if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 3) d.moved = true; c.x = d.cx + ev.clientX - d.x; c.y = d.cy + ev.clientY - d.y; apply(); }; ov.onpointerup = () => { ov.onpointermove = null; if (!d.moved) { S.selMap = null; S.ovSel = null; ov.querySelectorAll(".map").forEach((q) => q.classList.remove("sel")); renderRight(); } }; };
+    ov.onwheel = (e) => { e.preventDefault(); const r = ov.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, k = clamp(c.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), 0.2, 2.5), q = k / c.k; c.x = mx - (mx - c.x) * q; c.y = my - (my - c.y) * q; c.k = k; apply(); };
     void nodes;
   }
   function renderRightOverview(R_, head) {
