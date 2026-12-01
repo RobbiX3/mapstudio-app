@@ -110,16 +110,22 @@
   gd.listProjectFiles = async (query) => {
     const qParts = ["trashed = false", "mimeType != 'application/vnd.google-apps.folder'"];
     const qText = String(query || "").trim().replace(/'/g, "\\'");
-    if (qText) qParts.push("name contains '" + qText + "'");
-    else qParts.push("(name contains '.mapstudio.json' or name contains '.json')");
-    const u = new URL("https://www.googleapis.com/drive/v3/files");
-    u.searchParams.set("q", qParts.join(" and "));
-    u.searchParams.set("orderBy", "modifiedTime desc");
-    u.searchParams.set("pageSize", "30");
-    u.searchParams.set("fields", "files(id,name,modifiedTime,size,parents)");
-    const res = await apiFetch(u.toString());
-    const data = await res.json();
-    const files = (data && data.files) || [];
+    if (qText) qParts.push("name contains '" + qText + "' and (name contains '.mapstudio.json' or name contains '.json')");
+    else qParts.push("name contains '.mapstudio.json'");
+    const runQ = async (parts) => {
+      const u = new URL("https://www.googleapis.com/drive/v3/files");
+      u.searchParams.set("q", parts.join(" and "));
+      u.searchParams.set("orderBy", "modifiedTime desc");
+      u.searchParams.set("pageSize", "50");
+      u.searchParams.set("fields", "files(id,name,modifiedTime,size,parents)");
+      const res = await apiFetch(u.toString());
+      const data = await res.json();
+      return (data && data.files) || [];
+    };
+    let files = await runQ(qParts);
+    if (!files.length && !qText) {
+      files = await runQ(["trashed = false", "mimeType != 'application/vnd.google-apps.folder'", "name contains '.json'"]);
+    }
     return files.sort((a, b) => (b.name.endsWith(".mapstudio.json") - a.name.endsWith(".mapstudio.json")) || String(b.modifiedTime || "").localeCompare(String(a.modifiedTime || "")));
   };
 

@@ -1381,7 +1381,7 @@
     const filesBox = H("div");
     filesBox.hidden = !hasTok;
     const searchRow = H("div"); searchRow.style.cssText = "display:flex;gap:6px;margin:8px 0;flex-wrap:wrap";
-    const qInp = H("input"); qInp.type = "search"; qInp.placeholder = "Cerca file su Drive (.mapstudio.json)…"; qInp.style.flex = "1";
+    const qInp = H("input"); qInp.type = "search"; qInp.placeholder = "Cerca progetti (.mapstudio.json) o altre mappe…"; qInp.style.flex = "1";
     const searchBtn = H("button", "btn", "Cerca");
     const uploadBtn = H("button", "btn", "Carica progetto attuale su Drive");
     searchRow.append(qInp, searchBtn, uploadBtn);
@@ -1402,7 +1402,8 @@
           const row = H("div"); row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px";
           const info = H("div"); info.style.minWidth = "0";
           const dt = f.modifiedTime ? new Date(f.modifiedTime).toLocaleString("it-IT") : "";
-          info.innerHTML = "<div style='font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" + esc(f.name) + "</div><div class='muted' style='font-size:11.5px'>" + esc(dt) + "</div>";
+          const kind = f.name.endsWith(".mapstudio.json") ? "Progetto completo" : "Mappa singola";
+          info.innerHTML = "<div style='font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" + esc(f.name) + "</div><div class='muted' style='font-size:11.5px'>" + kind + (dt ? " · " + esc(dt) : "") + "</div>";
           const openBtn = H("button", "btn primary", MS.gd.fileId === f.id ? "Aperto" : "Apri");
           openBtn.onclick = async () => {
             if (S.dirty && !confirm("Ci sono modifiche locali non salvate. Vuoi aprire «" + f.name + "» da Drive?")) return;
@@ -1497,6 +1498,15 @@
           MS.gd.saveProject(S.p).catch((e) => toast("Errore salvataggio Drive: " + (e && e.message ? e.message : e)));
         }
       } else toast("Google Drive collegato.");
+    } else if (!gdAuth && !window.MS_PRELOAD && MS.gd) {
+      const rec = MS.gd.recall();
+      if (rec) {
+        if (MS.gd.getToken()) MS.gd.openFileById(rec.id).catch(() => { });
+        else {
+          MS.gd.attach(rec);
+          toast("Ultimo file Drive: «" + rec.name + "»", "Apri da Drive", () => { autosave(); MS.gd.startAuth("open:" + rec.id); }, 9000);
+        }
+      }
     }
   }
   start();
