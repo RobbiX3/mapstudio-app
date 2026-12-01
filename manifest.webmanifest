@@ -1,0 +1,10 @@
+{
+  "name": "Map Studio",
+  "short_name": "Map Studio",
+  "description": "Editor di mappe concettuali che funziona offline",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f6f3ee",
+  "theme_color": "#5b4a8a",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
