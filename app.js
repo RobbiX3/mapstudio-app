@@ -26,7 +26,7 @@
     p: null, mapId: null, view: "map", sel: new Set(), selEdge: null, selMap: null,
     tool: "select", labels: true, snap: false, focus: false, branch: false,
     undo: [], redo: [], last: "", dirty: false, file: null, studyMap: "all", cloze: {}, editDetail: false,
-    tree: null, hidden: new Set(), hover: null, space: false, q: "", collapsedFolders: new Set(), folders: [],
+    tree: null, hidden: new Set(), hover: null, space: false, q: "", openFolders: new Set(), folders: [],
   };
   const R = { nodes: {}, edges: {} };
   const cams = {};
@@ -572,10 +572,10 @@
     (S.folders || []).forEach((f) => { if (f && !seenF.has(f)) { seenF.add(f); folders.push(f); } });
     S.p.maps.forEach((m, i) => { if (!String(m.folder || "").trim()) s2.append(renderMapRow(m, i, false)); });
     folders.forEach((fname) => {
-      const closed = S.collapsedFolders.has(fname);
+      const closed = !S.openFolders.has(fname);
       const items = S.p.maps.map((m, i) => ({ m, i })).filter((x) => String(x.m.folder || "").trim() === fname);
       const fh = H("div", "folderrow" + (closed ? " closed" : ""), MS.icon("chevron", 14, "chev") + MS.icon("folder", 15) + "<span style='min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" + esc(fname) + "</span><span class='cnt'>" + items.length + "</span>");
-      fh.onclick = () => { if (S.collapsedFolders.has(fname)) S.collapsedFolders.delete(fname); else S.collapsedFolders.add(fname); renderLeft(); };
+      fh.onclick = () => { if (S.openFolders.has(fname)) S.openFolders.delete(fname); else S.openFolders.add(fname); renderLeft(); };
       const fmore = H("button", "more", MS.icon("more", 18)); fmore.title = "Opzioni cartella"; fmore.setAttribute("aria-haspopup", "menu");
       fmore.onclick = (e) => {
         e.stopPropagation(); const r = fmore.getBoundingClientRect();
@@ -626,14 +626,14 @@
     S.p.maps = S.p.maps.filter((m) => m.id !== id); S.p.crossLinks = S.p.crossLinks.filter((c) => c.a.m !== id && c.b.m !== id);
     if (S.mapId === id) S.mapId = S.p.maps[0].id; commit(); renderAll();
   }
-  function newMap(folder) { const f = typeof folder === "string" ? folder.trim() : ""; const m = MS.newMap("Nuova mappa " + (S.p.maps.length + 1), f); if (f) S.collapsedFolders.delete(f); S.p.maps.push(m); commit(); setView("map", true); setMap(m.id); fit(false); editNode(m.root); }
+  function newMap(folder) { const f = typeof folder === "string" ? folder.trim() : ""; const m = MS.newMap("Nuova mappa " + (S.p.maps.length + 1), f); if (f) S.openFolders.add(f); S.p.maps.push(m); commit(); setView("map", true); setMap(m.id); fit(false); editNode(m.root); }
   function moveMapToFolder(id) {
     const m = S.p.maps.find((x) => x.id === id); if (!m) return;
     const v = prompt("Nome della cartella (lascia vuoto per toglierla dalla cartella):", m.folder || "");
     if (v === null) return;
     const f = v.trim();
     m.folder = f;
-    if (f) { S.collapsedFolders.delete(f); if (!S.folders.includes(f)) S.folders.push(f); }
+    if (f) { S.openFolders.add(f); if (!S.folders.includes(f)) S.folders.push(f); }
     commit(); renderLeft();
   }
   function newFolder() {
@@ -641,7 +641,7 @@
     if (!v || !v.trim()) return;
     const f = v.trim();
     if (!S.folders.includes(f)) S.folders.push(f);
-    S.collapsedFolders.delete(f);
+    S.openFolders.add(f);
     renderLeft();
   }
   function renameFolder(oldName) {
@@ -650,13 +650,13 @@
     const nw = v.trim();
     S.p.maps.forEach((m) => { if (String(m.folder || "").trim() === oldName) m.folder = nw; });
     S.folders = S.folders.map((f) => (f === oldName ? nw : f));
-    if (S.collapsedFolders.has(oldName)) { S.collapsedFolders.delete(oldName); S.collapsedFolders.add(nw); }
+    if (S.openFolders.has(oldName)) { S.openFolders.delete(oldName); S.openFolders.add(nw); }
     commit(); renderLeft();
   }
   function dissolveFolder(name) {
     S.p.maps.forEach((m) => { if (String(m.folder || "").trim() === name) m.folder = ""; });
     S.folders = S.folders.filter((f) => f !== name);
-    S.collapsedFolders.delete(name);
+    S.openFolders.delete(name);
     commit(); renderLeft();
   }
   function rebuildSoft() { if (S.view === "map") { build(); paintSel(); } else if (S.view === "overview") renderOverview(); renderLeft(); refreshPanels(); }
@@ -1145,7 +1145,7 @@
   function loadProject(p) {
     if (MS.ws.active) MS.ws.close();                       // aprire un altro progetto scollega la cartella di lavoro
     if (MS.gd && MS.gd.active) MS.gd.detach(true);
-    S.p = p; S.mapId = p.maps[0] && p.maps[0].id; S.sel = new Set(); S.selEdge = null; S.undo = []; S.redo = []; S.file = null; S.last = snap(); S.q = ""; S.folders = []; S.collapsedFolders.clear(); Object.keys(cams).forEach((k) => delete cams[k]);
+    S.p = p; S.mapId = p.maps[0] && p.maps[0].id; S.sel = new Set(); S.selEdge = null; S.undo = []; S.redo = []; S.file = null; S.last = snap(); S.q = ""; S.folders = []; S.openFolders.clear(); Object.keys(cams).forEach((k) => delete cams[k]);
     $("#projTitle").value = p.title; setDirty(false); setView("map", true); renderAll(); fit(false, null, true); autosave();
   }
   function svgString(m, labels) {
@@ -1270,7 +1270,7 @@
     isEditing: () => !!inl || !!drag || (S.editDetail && !!S.dte),
     adopt(p) {
       if (MS.gd && MS.gd.active) MS.gd.detach(true);
-      S.p = p; S.mapId = p.maps[0] && p.maps[0].id; S.sel = new Set(); S.selEdge = null; S.undo = []; S.redo = []; S.file = null; S.last = snap(); S.q = ""; S.folders = []; S.collapsedFolders.clear();
+      S.p = p; S.mapId = p.maps[0] && p.maps[0].id; S.sel = new Set(); S.selEdge = null; S.undo = []; S.redo = []; S.file = null; S.last = snap(); S.q = ""; S.folders = []; S.openFolders.clear();
       Object.keys(cams).forEach((k) => delete cams[k]); $("#projTitle").value = p.title; setDirty(false); setView("map", true); renderAll(); fit(false, null, true);
     },
     renameMapId(o, n) {
