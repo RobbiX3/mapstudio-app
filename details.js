@@ -75,6 +75,7 @@
     ta.addEventListener("keyup", (e) => { if (!/^(Arrow(Up|Down)|Enter|Tab|Escape)$/.test(e.key)) suggest(); });
     ta.addEventListener("blur", () => { closeAc(); flush(); });
     ta.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { flush(); return; }
       e.stopPropagation();
       if (!ac.hidden) {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length; suggest(); return; }

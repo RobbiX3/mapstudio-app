@@ -75,7 +75,7 @@
   }
   function undo() { if (!S.undo.length) return; S.redo.push(S.last); restore(S.undo.pop()); hint("Annullato"); }
   function redo() { if (!S.redo.length) return; S.undo.push(S.last); restore(S.redo.pop()); hint("Ripetuto"); }
-  function setDirty(d) { S.dirty = d; $("#dirty").hidden = !d || MS.ws.active; document.title = (d ? "• " : "") + (S.p ? S.p.title : "") + " — Map Studio"; $("#btnUndo").disabled = !S.undo.length; $("#btnRedo").disabled = !S.redo.length; }
+  function setDirty(d) { S.dirty = d; if (S.p) store.set("ms.auto.dirty", d ? "1" : "0"); $("#dirty").hidden = !d || MS.ws.active; document.title = (d ? "• " : "") + (S.p ? S.p.title : "") + " — Map Studio"; $("#btnUndo").disabled = !S.undo.length; $("#btnRedo").disabled = !S.redo.length; }
 
   /* ── camera ── */
   function applyCam() {
@@ -820,6 +820,12 @@
     ac.append(row); R_.append(ac); R_.scrollTop = keepScroll;
   }
   const allLabels = () => { const out = []; S.p.maps.forEach((mm) => mm.nodes.forEach((x) => out.push({ label: x.label, map: mm.title.replace(/^\d+\.\s*/, ""), cur: mm.id === S.mapId }))); return out.sort((p1, p2) => (p2.cur ? 1 : 0) - (p1.cur ? 1 : 0)); };
+  let dlgEd = null;
+  function flushPendingEdits() {
+    closeInline(true);
+    if (S.dte) S.dte.flush();
+    if (dlgEd) dlgEd.flush();
+  }
   function openDetailDialog(nodeId) {
     const m = curMap(), n = nodeById(m, nodeId); if (!n) return; if (S.dte) { S.dte.flush(); S.dte = null; S.editDetail = false; }
     const dlg = $("#dlg"); dlg.textContent = ""; dlg.hidden = false;
@@ -827,10 +833,11 @@
     const x = H("button", "ib", MS.icon("close", 18)); x.title = "Chiudi"; x.setAttribute("aria-label", "Chiudi"); head.append(x); card.append(head);
     const host = H("div", "dlg-body"); card.append(host); dlg.append(card);
     let ed;
-    const close = () => { ed && ed.flush(); dlg.hidden = true; dlg.textContent = ""; renderRight(); };
+    const close = () => { ed && ed.flush(); dlgEd = null; dlg.hidden = true; dlg.textContent = ""; renderRight(); };
     x.onclick = close; dlg.onmousedown = (e) => { if (e.target === dlg) close(); };
     ed = MS.detailEditor(host, { value: n.detail, split: true, labels: allLabels, onJump: wikiJump, autofocus: true,
       onChange: (v) => { if (v !== n.detail) { n.detail = v; build(); paintSel(); commit(); } }, onDone: close });
+    dlgEd = ed;
   }
   function wikiJump(label) {
     const q = MS.normLabel(label); let best = null;
@@ -939,7 +946,9 @@
   const slug = (s) => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "mappe";
   function download(name, data, type) { const b = new Blob([data], { type: type || "application/octet-stream" }); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
   async function save(as) {
-    closeInline(true);
+    flushPendingEdits();
+    clearTimeout(autoT);
+    autosave();
     if (MS.ws.active && !as) { await MS.ws.flush(true); toast("Salvato nella cartella «" + MS.ws.name + "»"); return; }
     if (MS.gd && MS.gd.active && !as) {
       try { await MS.gd.saveProject(S.p); return; }
@@ -1293,7 +1302,16 @@
   $("#btnTheme").onclick = () => { const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light"); const nx = cur === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = nx; store.set("ms.theme", nx); setTimeout(drawMini, 30); };
   $("#projTitle").addEventListener("change", (e) => { S.p.title = e.target.value.trim() || "Progetto"; commit(); });
   $("#projTitle").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
-  window.addEventListener("beforeunload", (e) => { if (S.dirty) { autosave(); e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", (e) => {
+    flushPendingEdits();
+    autosave();
+    if (S.dirty) { e.preventDefault(); e.returnValue = ""; }
+  });
+  window.addEventListener("pagehide", () => {
+    flushPendingEdits();
+    autosave();
+    if (MS.ws.active) MS.ws.flush(true);
+  });
   let dd = 0;
   window.addEventListener("dragenter", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { dd++; $("#drop").hidden = false; } });
   window.addEventListener("dragleave", () => { dd = Math.max(0, dd - 1); if (!dd) $("#drop").hidden = true; });
@@ -1430,6 +1448,7 @@
       const cid = cidInput.value.trim();
       MS.gd.setClientId(cid);
       if (!cid) { toast("Inserisci prima il tuo Google OAuth Client ID."); cidInput.focus(); return; }
+      flushPendingEdits();
       autosave();
       MS.gd.startAuth(pendingAction || "picker");
     };
@@ -1535,13 +1554,14 @@
   const savedTheme = store.get("ms.theme"); if (savedTheme) document.documentElement.dataset.theme = savedTheme;
   function start() {
     if (MS.gd) MS.gd.init({ loadProject, isDirty: () => S.dirty, markSaved: () => { setDirty(false); autosave(); }, toast });
+    const wasDirty = store.get("ms.auto.dirty") === "1";
     const gdAuth = MS.gd ? MS.gd.consumeRedirect() : null;
     let p = null;
     if (window.MS_PRELOAD) { try { const pre = window.MS_PRELOAD; p = MS.importAny(pre.specs || pre, pre.__title || "Progetto"); if (pre.__title) p.title = pre.__title; } catch (e) { console.warn(e); } }
     if (!p) { const a = store.get("ms.auto.v1"); if (a) { try { p = MS.importAny(JSON.parse(a)); toast("Ho ripristinato l'ultima sessione.", "Esempio", () => loadProject(MS.demo()), 6000); } catch (e) { p = null; } } }
     if (!p) p = MS.demo();
     if (innerWidth < 900) { app.dataset.left = "closed"; app.dataset.right = "closed"; }          // su schermi stretti si parte con la mappa sola
-    S.p = p; S.mapId = p.maps[0].id; S.last = snap(); setView("map", true); renderAll(); fit(false, null, true); setDirty(false);
+    S.p = p; S.mapId = p.maps[0].id; S.last = snap(); setView("map", true); renderAll(); fit(false, null, true); setDirty(wasDirty);
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => { });
     if (!store.get("ms.seenHelp") && !window.MS_PRELOAD && !gdAuth) { store.set("ms.seenHelp", "1"); setTimeout(() => toast("Prima volta qui? La guida rapida è nel pulsante ?", "Aprila", openHelp, 9000), 800); }
     window.MSApp = { ws: MS.ws, gd: MS.gd, openDriveDialog, S, goto, select, build, fit, commit, curMap, save, setView, relayout, openFiles, importFolderItems, loadProject, svgString };     // per i test e per chi vuole estenderla
@@ -1557,13 +1577,17 @@
           MS.gd.saveProject(S.p).catch((e) => toast("Errore salvataggio Drive: " + (e && e.message ? e.message : e)));
         }
       } else toast("Google Drive collegato.");
-    } else if (!gdAuth && !window.MS_PRELOAD && MS.gd) {
+    } else if (!gdAuth && !window.MS_PRELOAD && MS.gd && MS.gd.isLinked()) {
       const rec = MS.gd.recall();
       if (rec) {
-        if (MS.gd.getToken()) MS.gd.openFileById(rec.id).catch(() => { });
+        if (wasDirty) {
+          MS.gd.attach(rec);
+          setDirty(true);
+          toast("Modifiche locali non salvate su Drive", "Salva ora", () => save(), 9000);
+        } else if (MS.gd.getToken()) MS.gd.openFileById(rec.id).catch(() => { });
         else {
           MS.gd.attach(rec);
-          toast("Ultimo file Drive: «" + rec.name + "»", "Apri da Drive", () => { autosave(); MS.gd.startAuth("open:" + rec.id); }, 9000);
+          toast("Ultimo file Drive: «" + rec.name + "»", "Apri da Drive", () => { flushPendingEdits(); autosave(); MS.gd.startAuth("open:" + rec.id); }, 9000);
         }
       }
     }

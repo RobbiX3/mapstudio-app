@@ -7,6 +7,7 @@
   const K_CID = "ms.gd.clientId";
   const K_TOK = "ms.gd.token";
   const K_FILE = "ms.gd.file";
+  const K_LINKED = "ms.gd.linked";
   const K_PENDING = "ms.gd.pending";
   const DEFAULT_CLIENT_ID = "1016448955707-nmfjjjvsn396ooimci5pmtigge1sevsg.apps.googleusercontent.com";
   const SCOPE = "https://www.googleapis.com/auth/drive";
@@ -92,7 +93,7 @@
       throw err;
     }
     const headers = Object.assign({ Authorization: "Bearer " + tok }, (opts && opts.headers) || {});
-    const res = await fetch(url, Object.assign({}, opts, { headers }));
+    const res = await fetch(url, Object.assign({ cache: "no-store" }, opts, { headers }));
     if (res.status === 401) {
       gd.clearToken();
       const err = new Error("Sessione Google scaduta: ricollega l'account.");
@@ -184,8 +185,11 @@
     gd.fileName = meta.name || "progetto.mapstudio.json";
     gd.modifiedTime = meta.modifiedTime || "";
     store.set(K_FILE, JSON.stringify({ id: gd.fileId, name: gd.fileName, modifiedTime: gd.modifiedTime }));
+    store.set(K_LINKED, "1");
     gd.setStatus(gd.getToken() ? "ok" : "err");
   };
+
+  gd.isLinked = () => store.get(K_LINKED) === "1";
 
   gd.recall = () => {
     try {
@@ -201,6 +205,7 @@
     gd.fileId = "";
     gd.fileName = "";
     gd.modifiedTime = "";
+    store.del(K_LINKED);
     if (!silent) store.del(K_FILE);
     const chip = document.getElementById("gdChip");
     if (chip) chip.hidden = true;
