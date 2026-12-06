@@ -238,12 +238,13 @@
     m.links.forEach((l) => { const r = R.edges[l.id]; const d = S.focus && S.sel.size > 0 && !(focusIds.has(l.from) && focusIds.has(l.to) && (S.sel.has(l.from) || S.sel.has(l.to))); r.g.classList.toggle("dim", d); r.lg.classList.toggle("dim", d); });
     updateGeom();
   }
+  const isTouchUi = () => innerWidth < 900 || !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
   function select(ids, add) {
     if (S.editDetail && !(S.sel.size === 1 && [].concat(ids).length === 1 && S.sel.has([].concat(ids)[0]))) { S.dte && S.dte.flush(); S.editDetail = false; S.dte = null; }
     const ae = document.activeElement; if (ae && ae !== document.body && $("#right").contains(ae)) ae.blur();          // salva ciò che si sta scrivendo nel pannello
     if (!add) S.sel = new Set();
     (Array.isArray(ids) ? ids : [ids]).forEach((i) => i && S.sel.add(i));
-    S.selEdge = null; paintSel(); refreshPanels(); if (S.sel.size && innerWidth >= 900) openRight(); else syncChrome();
+    S.selEdge = null; paintSel(); refreshPanels(); if (S.sel.size && !isTouchUi()) openRight(); else syncChrome();
   }
   function clearSel() { S.sel = new Set(); S.selEdge = null; paintSel(); refreshPanels(); syncChrome(); }
   function syncChrome() {
@@ -254,7 +255,7 @@
     const bdBtn = $("#btnDetails");
     if (bdBtn) {
       const hasSel = S.view === "map" ? (S.sel.size > 0 || !!S.selEdge) : (S.view === "overview" && (!!S.selMap || !!S.ovSel));
-      bdBtn.hidden = !(innerWidth < 900 && hasSel && app.dataset.right !== "open");
+      bdBtn.hidden = !(isTouchUi() && hasSel && app.dataset.right !== "open");
     }
   }
   function openRight() {
@@ -438,7 +439,7 @@
     }
     if (fold) { toggleFold(nodeG.dataset.id); return; }
     if (badge) { showXMenu(nodeG.dataset.id, e.clientX, e.clientY); return; }
-    if (info) { select(nodeG.dataset.id); S.editDetail = false; openRight(); return; }
+    if (info && e.pointerType !== "touch") { select(nodeG.dataset.id); S.editDetail = false; openRight(); return; }
     if (nodeG) {
       const id = nodeG.dataset.id;
       if (S.tool === "link") { drag = { type: "connect", from: id, p, line: el("path", { class: "tmp" }, gOver) }; return; }
@@ -448,15 +449,15 @@
       const ids = new Set(S.sel);
       if (S.branch || e.altKey) [...ids].forEach((i) => MS.descendants(S.tree, i).forEach((d) => ids.add(d)));
       const start = {}; ids.forEach((i) => { const n = nodeById(m, i); if (n) start[i] = { x: n.x, y: n.y }; });
-      drag = { type: "node", id, start, p, sx: e.clientX, sy: e.clientY, moved: false, shift: e.shiftKey || e.ctrlKey || e.metaKey }; return;
+      drag = { type: "node", id, start, p, sx: e.clientX, sy: e.clientY, moved: false, wasInfo: !!info, shift: e.shiftKey || e.ctrlKey || e.metaKey }; return;
     }
     if (labG) {
       const id = labG.dataset.id, l = m.links.find((x) => x.id === id), r = R.edges[id];
       if (!r || !r.geo) return;
-      S.selEdge = id; S.sel = new Set(); paintSel(); refreshPanels(); if (innerWidth >= 900) openRight(); else syncChrome();
+      S.selEdge = id; S.sel = new Set(); paintSel(); refreshPanels(); if (!isTouchUi()) openRight(); else syncChrome();
       drag = { type: "label", id, grab: { x: p.x - r.geo.m.x, y: p.y - r.geo.m.y }, moved: false, sx: e.clientX, sy: e.clientY }; void l; return;
     }
-    if (edge) { S.selEdge = edge.dataset.id; S.sel = new Set(); paintSel(); refreshPanels(); if (innerWidth >= 900) openRight(); else syncChrome(); return; }
+    if (edge) { S.selEdge = edge.dataset.id; S.sel = new Set(); paintSel(); refreshPanels(); if (!isTouchUi()) openRight(); else syncChrome(); return; }
     // sfondo
     if (S.tool === "add") { const x = S.snap ? Math.round(p.x / 20) * 20 : p.x, y = S.snap ? Math.round(p.y / 20) * 20 : p.y, from = S.sel.size === 1 ? [...S.sel][0] : null; e.preventDefault(); setTool("select"); newNodeAt(x, y, from); return; }   // preventDefault: il browser non deve togliere il focus all'editor appena aperto
     if (e.shiftKey) { drag = { type: "box", p, rect: el("rect", { class: "rubber" }, gOver), add: e.ctrlKey }; return; }
@@ -497,7 +498,8 @@
     if (d.type === "node") {
       if (d.moved) commit();
       else if (!d.shift && S.sel.size > 1) select(d.id);
-      else if (!d.shift && app.dataset.right !== "open" && innerWidth >= 900) openRight();
+      else if (d.wasInfo) { S.editDetail = false; openRight(); }
+      else if (!d.shift && app.dataset.right !== "open" && !isTouchUi()) openRight();
     } else if (d.type === "label") { if (d.moved) commit(); }
     else if (d.type === "pan") { if (d.bg && !d.moved) clearSel(); }
     else if (d.type === "box") {
@@ -931,7 +933,7 @@
         const bd = (M, tx, ty) => { const ddx = tx - M.ov.x, ddy = ty - M.ov.y; const s = Math.min(ddx ? (W / 2 + 6) / Math.abs(ddx) : 1e9, ddy ? (Hh / 2 + 6) / Math.abs(ddy) : 1e9); return { x: M.ov.x + ddx * s, y: M.ov.y + ddy * s }; }; void sx;
         const p0 = bd(A, B.ov.x, B.ov.y), p1 = bd(B, A.ov.x, A.ov.y); const mx = (p0.x + p1.x) / 2 - dy / d * 24, my = (p0.y + p1.y) / 2 + dx / d * 24;
         const path = el("path", { class: "link", d: `M${p0.x},${p0.y} Q${mx},${my} ${p1.x},${p1.y}`, "stroke-width": n ? 2 + Math.min(n, 8) * 1.4 : 2, "stroke-dasharray": n ? "" : "6 6", opacity: n ? "" : ".45" }, gl);
-        path.style.cursor = "pointer"; path.onclick = () => { S.ovSel = { edge: k }; S.selMap = null; renderRight(); if (innerWidth >= 900) openRight(); else syncChrome(); };
+        path.style.cursor = "pointer"; path.onclick = () => { S.ovSel = { edge: k }; S.selMap = null; renderRight(); if (!isTouchUi()) openRight(); else syncChrome(); };
         const lx = (p0.x + 2 * mx + p1.x) / 4, ly = (p0.y + 2 * my + p1.y) / 4; const txt = n ? String(n) : "?"; const lg = el("g", { class: "lbl" }, gl); el("rect", { x: lx - 14, y: ly - 11, width: 28, height: 22, rx: 11 }, lg); const tx = el("text", { x: lx, y: ly + 4, "text-anchor": "middle" }, lg); tx.textContent = txt;
         if (!n && pend[k]) lg.append(Object.assign(el("title"), { textContent: pend[k] + " collegamenti suggeriti da confermare" }));
       });
@@ -944,7 +946,7 @@
       const s = el("text", { x: 22, y: Hh - 14, "font-size": 12, fill: "var(--muted)" }, gg); s.textContent = m.nodes.length + " concetti · " + m.links.length + " frasi"; s.style.fill = "var(--muted)";
       const nx = S.p.crossLinks.filter((x) => x.a.m === m.id || x.b.m === m.id).length; if (nx) { const b = el("g", { transform: `translate(${W - 8},4)` }, gg); el("circle", { r: 11, fill: "var(--accent2)" }, b); const tt = el("text", { "text-anchor": "middle", y: 4, "font-size": 11, "font-weight": 700, fill: "#fff" }, b); tt.textContent = nx; }
       let dr = null;
-      gg.addEventListener("pointerdown", (e) => { if (isPinchingOv()) return; e.stopPropagation(); dr = { x: e.clientX, y: e.clientY, ox: m.ov.x, oy: m.ov.y, moved: false }; gg.setPointerCapture(e.pointerId); ov._cancelCardDrag = () => { if (dr && dr.moved) { m.ov.x = dr.ox; m.ov.y = dr.oy; gg.setAttribute("transform", `translate(${m.ov.x - W / 2},${m.ov.y - Hh / 2})`); drawEdges(); } dr = null; }; S.selMap = m.id; S.ovSel = null; ov.querySelectorAll(".map").forEach((q) => q.classList.toggle("sel", q.dataset.id === m.id)); renderRight(); if (innerWidth >= 900) openRight(); else syncChrome(); });
+      gg.addEventListener("pointerdown", (e) => { if (isPinchingOv()) return; e.stopPropagation(); dr = { x: e.clientX, y: e.clientY, ox: m.ov.x, oy: m.ov.y, moved: false }; gg.setPointerCapture(e.pointerId); ov._cancelCardDrag = () => { if (dr && dr.moved) { m.ov.x = dr.ox; m.ov.y = dr.oy; gg.setAttribute("transform", `translate(${m.ov.x - W / 2},${m.ov.y - Hh / 2})`); drawEdges(); } dr = null; }; S.selMap = m.id; S.ovSel = null; ov.querySelectorAll(".map").forEach((q) => q.classList.toggle("sel", q.dataset.id === m.id)); renderRight(); if (!isTouchUi()) openRight(); else syncChrome(); });
       gg.addEventListener("pointermove", (e) => { if (!dr || isPinchingOv()) return; const dx = (e.clientX - dr.x) / c.k, dy = (e.clientY - dr.y) / c.k; if (Math.hypot(dx, dy) > 3) dr.moved = true; if (!dr.moved) return; m.ov.x = dr.ox + dx; m.ov.y = dr.oy + dy; gg.setAttribute("transform", `translate(${m.ov.x - W / 2},${m.ov.y - Hh / 2})`); drawEdges(); });
       gg.addEventListener("pointerup", () => { if (dr && dr.moved) commit(); dr = null; });
       gg.addEventListener("dblclick", () => { setView("map", true); setMap(m.id); });

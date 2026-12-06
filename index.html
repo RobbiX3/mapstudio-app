@@ -1,81 +1,104 @@
 <!doctype html>
 <html lang="it">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<title>Map Studio — mappe concettuali</title>
-<meta name="description" content="Editor di mappe concettuali: trascina nodi e archi, dettagli per concetto, collegamenti tra mappe, ripasso. Funziona offline, nessun dato lascia il tuo computer.">
-<meta name="theme-color" content="#5b4a8a">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="studio.css">
+  <meta charset="utf-8">
+  <meta name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <title>Map Studio — mappe concettuali</title>
+  <meta name="description"
+    content="Editor di mappe concettuali: trascina nodi e archi, dettagli per concetto, collegamenti tra mappe, ripasso. Funziona offline, nessun dato lascia il tuo computer.">
+  <meta name="theme-color" content="#5b4a8a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="studio.css">
 </head>
+
 <body>
-<div id="app" data-left="open" data-right="closed" data-view="map">
-  <header id="top" role="banner">
-    <button id="btnLeft" class="ib" data-icon="menu" title="Mostra/nascondi pannello mappe (Ctrl+B)" aria-label="Pannello mappe"></button>
-    <input id="projTitle" class="ptitle" aria-label="Titolo del progetto" spellcheck="false">
-    <span id="dirty" class="dirty" title="Modifiche non salvate" hidden></span>
-    <button id="wsChip" class="chip" hidden title="Cartella di lavoro"></button>
-    <button id="gdChip" class="chip" hidden title="File sincronizzato su Google Drive"></button>
-    <nav id="views" class="seg" aria-label="Vista"></nav>
-    <span class="grow"></span>
-    <div class="grp">
-      <button id="btnUndo" class="ib" data-icon="undo" title="Annulla (Ctrl+Z)" aria-label="Annulla"></button>
-      <button id="btnRedo" class="ib" data-icon="redo" title="Ripeti (Ctrl+Y)" aria-label="Ripeti"></button>
-    </div>
-    <div class="grp">
-      <button id="btnOpen" class="btn" aria-haspopup="menu" title="Apri un progetto, una cartella di lavoro o delle mappe (Ctrl+O)"><span data-icon="folder" data-size="16"></span>Apri</button>
-      <button id="btnSave" class="btn primary" title="Salva (Ctrl+S)"><span data-icon="save" data-size="16"></span>Salva</button>
-      <button id="btnExport" class="btn" aria-haspopup="menu"><span data-icon="download" data-size="16"></span>Esporta<span data-icon="chevron" data-size="14"></span></button>
-      <button id="btnHelp" class="ib" data-icon="help" title="Guida rapida" aria-label="Guida rapida"></button>
-      <button id="btnTheme" class="ib" data-icon="theme" title="Tema chiaro/scuro" aria-label="Tema"></button>
-      <button id="btnTopMore" class="ib top-more" data-icon="more" title="Altre opzioni (Esporta, Guida, Tema)" aria-label="Altre opzioni" aria-haspopup="menu"></button>
-    </div>
-  </header>
+  <div id="app" data-left="open" data-right="closed" data-view="map">
+    <header id="top" role="banner">
+      <button id="btnLeft" class="ib" data-icon="menu" title="Mostra/nascondi pannello mappe (Ctrl+B)"
+        aria-label="Pannello mappe"></button>
+      <input id="projTitle" class="ptitle" aria-label="Titolo del progetto" spellcheck="false">
+      <span id="dirty" class="dirty" title="Modifiche non salvate" hidden></span>
+      <button id="wsChip" class="chip" hidden title="Cartella di lavoro"></button>
+      <button id="gdChip" class="chip" hidden title="File sincronizzato su Google Drive"></button>
+      <nav id="views" class="seg" aria-label="Vista"></nav>
+      <span class="grow"></span>
+      <div class="grp">
+        <button id="btnUndo" class="ib" data-icon="undo" title="Annulla (Ctrl+Z)" aria-label="Annulla"></button>
+        <button id="btnRedo" class="ib" data-icon="redo" title="Ripeti (Ctrl+Y)" aria-label="Ripeti"></button>
+      </div>
+      <div class="grp">
+        <button id="btnOpen" class="btn" aria-haspopup="menu"
+          title="Apri un progetto, una cartella di lavoro o delle mappe (Ctrl+O)"><span data-icon="folder"
+            data-size="16"></span>Apri</button>
+        <button id="btnSave" class="btn primary" title="Salva (Ctrl+S)"><span data-icon="save"
+            data-size="16"></span>Salva</button>
+        <button id="btnExport" class="btn" aria-haspopup="menu"><span data-icon="download"
+            data-size="16"></span>Esporta<span data-icon="chevron" data-size="14"></span></button>
+        <button id="btnHelp" class="ib" data-icon="help" title="Guida rapida" aria-label="Guida rapida"></button>
+        <button id="btnTheme" class="ib" data-icon="theme" title="Tema chiaro/scuro" aria-label="Tema"></button>
+        <button id="btnTopMore" class="ib top-more" data-icon="more" title="Altre opzioni (Esporta, Guida, Tema)"
+          aria-label="Altre opzioni" aria-haspopup="menu"></button>
+      </div>
+    </header>
 
-  <aside id="left" aria-label="Mappe"></aside>
+    <aside id="left" aria-label="Mappe"></aside>
 
-  <main id="stage" tabindex="0" aria-label="Area di lavoro">
-    <svg id="svg" role="application" aria-label="Mappa concettuale">
-      <defs>
-        <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.1" class="dot"/></pattern>
-        <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1,1.2 L9,5 L1,8.8 z" class="arrowhead"/></marker>
-        <marker id="arrx" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1,1.2 L9,5 L1,8.8 z" class="arrowhead cross"/></marker>
-      </defs>
-      <rect id="bg" width="100%" height="100%" fill="url(#dots)"/>
-      <g id="world"><g id="gEdges"></g><g id="gNodes"></g><g id="gLabels"></g><g id="gOver"></g></g>
-    </svg>
-    <svg id="ov" aria-label="Panoramica delle mappe" hidden></svg>
-    <div id="toolbox" class="floating" role="toolbar" aria-label="Strumenti"></div>
-    <div id="zoombox" class="floating" role="group" aria-label="Zoom"></div>
-    <button id="btnDetails" class="floating pill-det" hidden aria-label="Apri dettagli"><span data-icon="info" data-size="16"></span><span>Dettagli</span></button>
-    <div id="legend" class="floating" hidden aria-label="Legenda dei gruppi"></div>
-    <canvas id="mini" class="floating" width="200" height="130" aria-label="Minimappa"></canvas>
-    <div id="hint" class="hint"></div>
-    <div id="study" class="study" hidden></div>
-    <div id="inline" hidden></div>
-  </main>
+    <main id="stage" tabindex="0" aria-label="Area di lavoro">
+      <svg id="svg" role="application" aria-label="Mappa concettuale">
+        <defs>
+          <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+            <circle cx="1.5" cy="1.5" r="1.1" class="dot" />
+          </pattern>
+          <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+            <path d="M1,1.2 L9,5 L1,8.8 z" class="arrowhead" />
+          </marker>
+          <marker id="arrx" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+            <path d="M1,1.2 L9,5 L1,8.8 z" class="arrowhead cross" />
+          </marker>
+        </defs>
+        <rect id="bg" width="100%" height="100%" fill="url(#dots)" />
+        <g id="world">
+          <g id="gEdges"></g>
+          <g id="gNodes"></g>
+          <g id="gLabels"></g>
+          <g id="gOver"></g>
+        </g>
+      </svg>
+      <svg id="ov" aria-label="Panoramica delle mappe" hidden></svg>
+      <div id="toolbox" class="floating" role="toolbar" aria-label="Strumenti"></div>
+      <div id="zoombox" class="floating" role="group" aria-label="Zoom"></div>
+      <button id="btnDetails" class="floating pill-det" hidden aria-label="Apri dettagli"><span data-icon="info"
+          data-size="16"></span><span>Dettagli</span></button>
+      <div id="legend" class="floating" hidden aria-label="Legenda dei gruppi"></div>
+      <canvas id="mini" class="floating" width="200" height="130" aria-label="Minimappa"></canvas>
+      <div id="hint" class="hint"></div>
+      <div id="study" class="study" hidden></div>
+      <div id="inline" hidden></div>
+    </main>
 
-  <aside id="right" aria-label="Dettagli"></aside>
-  <div id="backdrop" class="backdrop" hidden></div>
-</div>
-<div id="menu" class="menu" hidden role="menu"></div>
-<div id="toast" class="toast" hidden role="status"></div>
-<div id="dlg" class="dlg" hidden role="dialog" aria-modal="true" aria-label="Dettagli del concetto"></div>
-<div id="drop" class="drop" hidden>Rilascia qui progetti, mappe (.json), cartelle o PDF delle lezioni</div>
-<input id="file" type="file" accept=".json,application/json,.pdf,application/pdf" multiple hidden>
-<input id="dir" type="file" webkitdirectory directory multiple hidden>
+    <aside id="right" aria-label="Dettagli"></aside>
+    <div id="backdrop" class="backdrop" hidden></div>
+  </div>
+  <div id="menu" class="menu" hidden role="menu"></div>
+  <div id="toast" class="toast" hidden role="status"></div>
+  <div id="dlg" class="dlg" hidden role="dialog" aria-modal="true" aria-label="Dettagli del concetto"></div>
+  <div id="drop" class="drop" hidden>Rilascia qui progetti, mappe (.json), cartelle o PDF delle lezioni</div>
+  <input id="file" type="file" accept=".json,application/json,.pdf,application/pdf" multiple hidden>
+  <input id="dir" type="file" webkitdirectory directory multiple hidden>
 
-<script src="icons.js"></script>
-<script src="model.js"></script>
-<script src="details.js"></script>
-<script src="workspace.js"></script>
-<script src="gdrive.js"></script>
-<script src="layout.js"></script>
-<script src="app.js"></script>
+  <script src="icons.js"></script>
+  <script src="model.js"></script>
+  <script src="details.js"></script>
+  <script src="workspace.js"></script>
+  <script src="gdrive.js"></script>
+  <script src="layout.js"></script>
+  <script src="app.js"></script>
 </body>
+
 </html>
