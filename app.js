@@ -1177,8 +1177,7 @@
     const row = H("div", "grp"); row.style.flexWrap = "wrap"; row.style.marginTop = "12px";
     const closeDlg = () => { dlg.hidden = true; dlg.textContent = ""; };
     if (MS.ai) {
-      const bAi = H("button", "btn primary");
-      bAi.append(MS.icon("agent", 16), document.createTextNode(" Genera mappe e riassunti con AI…"));
+      const bAi = H("button", "btn primary", MS.icon("agent", 16) + " Genera mappe e riassunti con AI…");
       bAi.onclick = () => { closeDlg(); openPdfAiDialog(pdfItems, folderName, appendOnly); };
       row.append(bAi);
     }
@@ -1811,8 +1810,7 @@
     fileInput.hidden = true;
 
     const pickRow = H("div"); pickRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap";
-    const pickBtn = H("button", "btn primary");
-    pickBtn.append(MS.icon("folder", 15), document.createTextNode(" Scegli PDF delle lezioni…"));
+    const pickBtn = H("button", "btn primary", MS.icon("folder", 15) + " Scegli PDF delle lezioni…");
     pickBtn.onclick = () => fileInput.click();
     const clearFilesBtn = H("button", "btn", "Svuota elenco");
     clearFilesBtn.hidden = !selectedFiles.length;
@@ -1964,6 +1962,8 @@
       cfgMsg.textContent = "Verifica in corso…";
       try {
         const okMsg = await MS.ai.testConnection(patch);
+        syncCfgFieldsFromState(provSel.value);
+        updateCfgSummary();
         cfgMsg.textContent = okMsg;
         statusBox.hidden = false;
         statusBox.className = "ai-status ok";
@@ -1986,8 +1986,7 @@
     pdfPane.append(statusBox);
 
     const actRow = H("div", "ai-actions");
-    const genBtn = H("button", "btn primary");
-    genBtn.append(MS.icon("agent", 16), document.createTextNode(" Genera mappe e riassunti"));
+    const genBtn = H("button", "btn primary", MS.icon("agent", 16) + " Genera mappe e riassunti");
     const cancelBtn = H("button", "btn", "Chiudi");
     cancelBtn.onclick = closeDlg;
     actRow.append(genBtn, cancelBtn);
@@ -2056,6 +2055,8 @@
       } finally {
         running = false;
         aborter = null;
+        syncCfgFieldsFromState(provSel.value);
+        updateCfgSummary();
         genBtn.disabled = false; pickBtn.disabled = false; clearFilesBtn.disabled = false; testBtn.disabled = false;
         cancelBtn.textContent = "Chiudi";
       }
@@ -2064,8 +2065,7 @@
     /* ── Tab 2: Incolla JSON da Chat AI (senza API Key) ── */
     pastePane.append(H("p", "muted", "Se usi già l'app di Gemini, ChatGPT o Claude senza API key: copia questo prompt, allega il PDF nella chat e incolla qui il JSON ottenuto."));
     const promptRow = H("div"); promptRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px";
-    const copyPromptBtn = H("button", "btn");
-    copyPromptBtn.append(MS.icon("copy", 15), document.createTextNode(" 1. Copia prompt per Chat AI"));
+    const copyPromptBtn = H("button", "btn", MS.icon("copy", 15) + " 1. Copia prompt per Chat AI");
     copyPromptBtn.onclick = async () => {
       const pTxt = MS.ai.buildPrompt({
         fileName: "Lezione.pdf",

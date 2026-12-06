@@ -14,7 +14,7 @@
   const DEFAULT_CFG = {
     provider: "gemini",
     geminiKey: "",
-    geminiModel: "gemini-2.5-flash",
+    geminiModel: "gemini-3.5-flash-lite",
     openaiKey: "",
     openaiModel: "gpt-4.1-mini",
   };
@@ -23,7 +23,7 @@
     PROVIDERS: {
       gemini: {
         label: "Google Gemini (consigliato · piano gratuito)",
-        models: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+        models: ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro", "gemini-3-flash-preview", "gemini-2.5-flash"],
         keyUrl: "https://aistudio.google.com/apikey",
         keyHint: "AIza...",
       },
@@ -250,23 +250,40 @@
         parts.push({ text: prompt });
       }
 
-      onProgress("Genero mappe e riassunti con " + (cfg.geminiModel || DEFAULT_CFG.geminiModel) + "…");
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: "POST",
-        signal,
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts }],
-          generationConfig: {
-            temperature: 0.25,
-            maxOutputTokens: 32768,
-            responseMimeType: "application/json",
+      let activeModel = cfg.geminiModel || DEFAULT_CFG.geminiModel;
+      const sendGenerate = (modelId) => {
+        onProgress("Genero mappe e riassunti con " + modelId + "…");
+        return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`, {
+          method: "POST",
+          signal,
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
           },
-        }),
-      });
+          body: JSON.stringify({
+            contents: [{ role: "user", parts }],
+            generationConfig: {
+              temperature: 0.25,
+              maxOutputTokens: 32768,
+              responseMimeType: "application/json",
+            },
+          }),
+        });
+      };
+
+      let res = await sendGenerate(activeModel);
+      if (res.status === 404) {
+        const errInfo = await readApiErrorInfo(res, "Gemini");
+        const fallback = await pickFallbackGeminiModel(apiKey, activeModel, errInfo.rawMessage, signal);
+        if (fallback && fallback !== activeModel) {
+          activeModel = fallback;
+          ai.saveConfig({ geminiModel: fallback });
+          onProgress("Modello aggiornato automaticamente a " + fallback + "…");
+          res = await sendGenerate(fallback);
+        } else {
+          throw new Error(errInfo.friendly);
+        }
+      }
       if (!res.ok) throw new Error(await extractApiError(res, "Gemini"));
       const data = await res.json();
       const cand = data && data.candidates && data.candidates[0];
@@ -336,18 +353,65 @@
     return out;
   }
 
-  async function extractApiError(res, label) {
+  async function readApiErrorInfo(res, label) {
     let msg = "";
     try {
       const j = await res.json();
       msg = (j && j.error && (j.error.message || j.error.status)) || "";
     } catch (e) { }
-    if (res.status === 400 || res.status === 401 || res.status === 403) {
-      if (/key|api_key|auth|permission/i.test(msg)) return `${label}: chiave API non valida o non autorizzata (${msg}).`;
+    let friendly;
+    if ((res.status === 400 || res.status === 401 || res.status === 403) && /key|api_key|auth|permission/i.test(msg)) {
+      friendly = `${label}: chiave API non valida o non autorizzata (${msg}).`;
+    } else if (res.status === 404) {
+      friendly = `${label}: modello non trovato o non disponibile (${msg || res.status}).`;
+    } else if (res.status === 429) {
+      friendly = `${label}: troppe richieste o quota esaurita (${msg || "429"}). Attendi qualche secondo e riprova.`;
+    } else {
+      friendly = `${label} errore HTTP ${res.status}${msg ? ": " + msg : ""}`;
     }
-    if (res.status === 404) return `${label}: modello non trovato o non disponibile (${msg || res.status}).`;
-    if (res.status === 429) return `${label}: troppe richieste o quota esaurita (${msg || "429"}). Attendi qualche secondo e riprova.`;
-    return `${label} errore HTTP ${res.status}${msg ? ": " + msg : ""}`;
+    return { friendly, rawMessage: msg };
+  }
+
+  async function extractApiError(res, label) {
+    return (await readApiErrorInfo(res, label)).friendly;
+  }
+
+  ai.listGeminiModels = async (apiKey, signal) => {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", {
+      signal,
+      headers: { "x-goog-api-key": apiKey },
+    });
+    if (!res.ok) throw new Error(await extractApiError(res, "Gemini"));
+    const data = await res.json();
+    const list = (data && data.models ? data.models : [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+      .map((m) => String(m.name || "").replace(/^models\//, ""))
+      .filter((id) => id && !/(embedding|aqa|imagen|veo|lyria|tts|image-generation|robotics|computer-use)/i.test(id));
+    if (list.length) {
+      const merged = [...new Set([...list, ...ai.PROVIDERS.gemini.models])];
+      ai.PROVIDERS.gemini.models = merged;
+    }
+    return list;
+  };
+
+  async function pickFallbackGeminiModel(apiKey, currentModel, errorText, signal) {
+    const hints = [];
+    const rx = /models\/([a-z0-9][a-z0-9._-]*)/gi;
+    let m;
+    while ((m = rx.exec(String(errorText || ""))) !== null) {
+      if (m[1] && m[1] !== currentModel) hints.push(m[1]);
+    }
+    let available = [];
+    try { available = await ai.listGeminiModels(apiKey, signal); } catch (e) { }
+    for (const h of hints) {
+      if (!available.length || available.includes(h)) return h;
+    }
+    const prefs = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-3.5-pro", "gemini-2.0-flash"];
+    for (const p of prefs) {
+      if (p !== currentModel && available.includes(p)) return p;
+    }
+    const anyFlash = available.find((x) => x !== currentModel && /flash/i.test(x));
+    return anyFlash || available.find((x) => x !== currentModel) || hints[0] || "";
   }
 
   ai.generateFromFile = async (file, opts, hooks) => {
@@ -371,11 +435,21 @@
       if (!res.ok) throw new Error(await extractApiError(res, "OpenAI"));
       return "Chiave OpenAI valida e attiva!";
     }
-    const model = encodeURIComponent(cfg.geminiModel || DEFAULT_CFG.geminiModel);
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}`, {
+    const wanted = cfg.geminiModel || DEFAULT_CFG.geminiModel;
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(wanted)}`, {
       headers: { "x-goog-api-key": key },
     });
+    if (res.status === 404) {
+      const errInfo = await readApiErrorInfo(res, "Gemini");
+      const fallback = await pickFallbackGeminiModel(key, wanted, errInfo.rawMessage);
+      if (fallback && fallback !== wanted) {
+        ai.saveConfig({ geminiModel: fallback });
+        return "Chiave Gemini valida! Modello aggiornato automaticamente a «" + fallback + "».";
+      }
+      throw new Error(errInfo.friendly);
+    }
     if (!res.ok) throw new Error(await extractApiError(res, "Gemini"));
-    return "Chiave Gemini valida («" + (cfg.geminiModel || DEFAULT_CFG.geminiModel) + "» pronto)!";
+    try { await ai.listGeminiModels(key); } catch (e) { }
+    return "Chiave Gemini valida («" + wanted + "» pronto)!";
   };
 })();
