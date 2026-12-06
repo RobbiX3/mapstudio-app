@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.github.robbix3.mapstudio",
+      "sha256_cert_fingerprints": [
+        "3E:A4:02:20:CF:66:09:E0:CB:D9:78:E2:50:71:3C:19:3E:5C:0A:5C:7C:6C:17:0E:4A:D1:68:F4:3D:31:5D:93"
+      ]
+    }
+  }
+]
