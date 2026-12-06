@@ -1172,12 +1172,18 @@
     const cmd = "python scripts/workspace.py init lavoro --title \"" + (folderName || "Corso").replace(/"/g, "") + "\" --pdf-dir \"" + (folderName || "cartella_pdf").replace(/"/g, "") + "\"";
     const wsCmd = "python scripts/workspace.py add-pdfs . pdf";
     card.innerHTML = "<div class='dlg-head'><b>Trovati " + pdfItems.length + " PDF delle lezioni</b></div>" +
-      "<div class='detail'><p>Map Studio lavora offline nel browser su mappe <code>.json</code>: per estrarre il testo dei PDF e far generare le mappe complete all'agente AI usa <code>workspace.py</code>, oppure crea subito una mappa segnaposto per ogni lezione.</p>" +
+      "<div class='detail'><p>Puoi generare subito mappe concettuali e riassunti discorsivi direttamente da questi PDF con la tua chiave AI, oppure usare <code>workspace.py</code> su PC o creare segnaposti.</p>" +
       "<ul>" + listHtml + "</ul></div>";
     const row = H("div", "grp"); row.style.flexWrap = "wrap"; row.style.marginTop = "12px";
     const closeDlg = () => { dlg.hidden = true; dlg.textContent = ""; };
+    if (MS.ai) {
+      const bAi = H("button", "btn primary");
+      bAi.append(MS.icon("agent", 16), document.createTextNode(" Genera mappe e riassunti con AI…"));
+      bAi.onclick = () => { closeDlg(); openPdfAiDialog(pdfItems, folderName, appendOnly); };
+      row.append(bAi);
+    }
     if (MS.ws.supported()) {
-      const bWs = H("button", "btn primary", MS.ws.active ? "Copia i PDF in pdf/ della cartella" : "Prepara cartella di lavoro…");
+      const bWs = H("button", "btn" + (MS.ai ? "" : " primary"), MS.ws.active ? "Copia i PDF in pdf/ della cartella" : "Prepara cartella di lavoro…");
       bWs.onclick = async () => {
         if (!MS.ws.active) { const ok = await MS.ws.pick(); if (!ok) return; }
         const n = await MS.ws.copyPdfs(pdfItems);
@@ -1187,7 +1193,7 @@
       };
       row.append(bWs);
     }
-    const bStubs = H("button", "btn" + (MS.ws.supported() ? "" : " primary"), "Crea mappe segnaposto qui");
+    const bStubs = H("button", "btn" + (MS.ws.supported() || MS.ai ? "" : " primary"), "Crea mappe segnaposto qui");
     bStubs.onclick = () => {
       const replace = !appendOnly && !MS.ws.active && !S.dirty && S.p.maps.length <= 2;
       if (replace) {
@@ -1398,6 +1404,7 @@
     const recGd = MS.gd && MS.gd.recall();
     showMenu([S.installPrompt ? ["Installa app sul dispositivo", installApp] : null,
     S.installPrompt ? null : null,
+    MS.ai ? ["Genera mappe da PDF con AI…", () => openPdfAiDialog()] : null,
     MS.gd ? ["Apri / salva su Google Drive…", () => openDriveDialog()] : null,
     recGd ? ["Riprendi da Drive («" + recGd.name + "»)", () => resumeDriveFile()] : null,
     MS.gd ? null : null,
@@ -1471,6 +1478,7 @@
     showMenu([
       S.installPrompt ? ["Installa app sul dispositivo", installApp] : null,
       S.installPrompt ? null : null,
+      MS.ai ? ["Genera mappe da PDF con AI…", () => openPdfAiDialog()] : null,
       ["Esporta / Scarica…", exportMenu],
       ["Salva con nome…", () => save(true)],
       m ? ["Mappa corrente (PNG)", () => exportPNG(m)] : null,
@@ -1716,6 +1724,412 @@
     dlg.onmousedown = (e) => { if (e.target === dlg) closeDlg(); };
   }
 
+  /* ── Generatore mappe e riassunti da PDF con AI (iPad / telefono / desktop) ── */
+  function maxMapNumber(project) {
+    let maxN = 0;
+    ((project && project.maps) || []).forEach((m) => {
+      const hit = String(m.title || "").match(/^\s*(\d+)\s*\./);
+      if (hit) maxN = Math.max(maxN, Number(hit[1]) || 0);
+    });
+    return maxN;
+  }
+
+  function applyGeneratedMaps(newMaps, targetMode, folderHint, firstFocus) {
+    if (!newMaps.length) return null;
+    if (targetMode === "new") {
+      const p = MS.newProject(folderHint || newMaps[0].folder || MS.niceTitle(newMaps[0].title) || "Lezioni AI");
+      newMaps.forEach((m) => p.maps.push(m));
+      MS.autoLink(p);
+      loadProject(p);
+      setDirty(true);
+      autosave();
+      return p.maps[0] ? p.maps[0].id : null;
+    }
+    const used = new Set(S.p.maps.map((m) => m.id));
+    let firstId = null;
+    newMaps.forEach((m) => {
+      if (used.has(m.id)) m.id = MS.uid("m");
+      used.add(m.id);
+      if (!firstId) firstId = m.id;
+      S.p.maps.push(m);
+    });
+    MS.autoLink(S.p);
+    commit();
+    renderAll();
+    if (firstFocus && firstId) setMap(firstId);
+    return firstId;
+  }
+
+  function openPdfAiDialog(preItems, preFolder, preAppend) {
+    if (!MS.ai) return;
+    const dlg = $("#dlg"); dlg.textContent = ""; dlg.hidden = false;
+    const card = H("div", "dlg-card ai-card");
+    let running = false;
+    let aborter = null;
+    const closeDlg = () => {
+      if (aborter) { try { aborter.abort(); } catch (e) { } aborter = null; }
+      dlg.hidden = true; dlg.textContent = "";
+    };
+
+    const head = H("div", "dlg-head");
+    head.innerHTML = MS.icon("agent", 18) + "<b>Genera mappe e riassunti con AI</b>";
+    const closeBtn = H("button", "ib", MS.icon("close", 16));
+    closeBtn.setAttribute("aria-label", "Chiudi");
+    closeBtn.onclick = closeDlg;
+    head.append(closeBtn);
+
+    const body = H("div", "detail");
+    const tabs = H("div", "seg ai-tabs");
+    const tabPdfBtn = H("button", "active", "Da PDF con AI");
+    const tabPasteBtn = H("button", "", "Incolla JSON (da chat AI)");
+    tabs.append(tabPdfBtn, tabPasteBtn);
+    body.append(tabs);
+
+    /* ── Tab 1: Da PDF tramite API AI ── */
+    const pdfPane = H("div");
+    const pastePane = H("div");
+    pastePane.hidden = true;
+
+    tabPdfBtn.onclick = () => {
+      if (running) return;
+      tabPdfBtn.classList.add("active"); tabPasteBtn.classList.remove("active");
+      pdfPane.hidden = false; pastePane.hidden = true;
+    };
+    tabPasteBtn.onclick = () => {
+      if (running) return;
+      tabPasteBtn.classList.add("active"); tabPdfBtn.classList.remove("active");
+      pastePane.hidden = false; pdfPane.hidden = true;
+    };
+
+    pdfPane.append(H("p", "muted", "Seleziona uno o più PDF delle lezioni (anche da iPad o telefono): l'AI crea le mappe concettuali e il riassunto completo per studiare."));
+
+    const selectedFiles = (preItems || []).map((it) => it.file).filter(Boolean);
+    const fileInput = H("input");
+    fileInput.type = "file";
+    fileInput.accept = ".pdf,application/pdf,.txt,.md,text/plain,text/markdown";
+    fileInput.multiple = true;
+    fileInput.hidden = true;
+
+    const pickRow = H("div"); pickRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap";
+    const pickBtn = H("button", "btn primary");
+    pickBtn.append(MS.icon("folder", 15), document.createTextNode(" Scegli PDF delle lezioni…"));
+    pickBtn.onclick = () => fileInput.click();
+    const clearFilesBtn = H("button", "btn", "Svuota elenco");
+    clearFilesBtn.hidden = !selectedFiles.length;
+    pickRow.append(pickBtn, clearFilesBtn, fileInput);
+
+    const filesBox = H("div", "ai-files");
+    function renderSelectedFiles() {
+      filesBox.textContent = "";
+      clearFilesBtn.hidden = !selectedFiles.length;
+      if (!selectedFiles.length) {
+        filesBox.append(H("div", "muted", "Nessun PDF selezionato."));
+        return;
+      }
+      selectedFiles.forEach((f, idx) => {
+        const pill = H("div", "ai-file-pill");
+        const sizeTxt = f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(f.size / 1024)) + " KB";
+        const info = H("span");
+        info.innerHTML = "<b>" + esc(f.name) + "</b> <span class='muted'>(" + sizeTxt + ")</span>";
+        const rm = H("button", "ib", MS.icon("close", 14));
+        rm.title = "Rimuovi";
+        rm.onclick = () => { if (running) return; selectedFiles.splice(idx, 1); renderSelectedFiles(); };
+        pill.append(info, rm);
+        filesBox.append(pill);
+      });
+    }
+    clearFilesBtn.onclick = () => { if (running) return; selectedFiles.length = 0; renderSelectedFiles(); };
+    fileInput.onchange = () => {
+      [...(fileInput.files || [])].forEach((f) => {
+        if (!selectedFiles.some((x) => x.name === f.name && x.size === f.size)) selectedFiles.push(f);
+      });
+      fileInput.value = "";
+      renderSelectedFiles();
+    };
+    renderSelectedFiles();
+    pdfPane.append(pickRow, filesBox);
+
+    const optRow = H("div", "ai-row");
+    const targetWrap = H("div", "ai-field");
+    targetWrap.innerHTML = "<label for='aiTargetSel'>Dove inserire le mappe</label>";
+    const targetSel = H("select"); targetSel.id = "aiTargetSel";
+    const canDefaultAppend = !!preAppend || (S.p.maps && S.p.maps.length > 2) || S.dirty || (MS.gd && MS.gd.active);
+    targetSel.innerHTML = `<option value="add">Aggiungi al progetto aperto (${esc(S.p.title)})</option>` +
+      `<option value="new">Crea un nuovo progetto</option>`;
+    targetSel.value = canDefaultAppend ? "add" : "new";
+    targetWrap.append(targetSel);
+
+    const folderWrap = H("div", "ai-field");
+    folderWrap.innerHTML = "<label for='aiFolderInp'>Cartella / modulo (opzionale)</label>";
+    const folderInp = H("input"); folderInp.id = "aiFolderInp"; folderInp.type = "text";
+    folderInp.placeholder = "Es. Lezione 19 · Nomi automatici dal PDF";
+    folderInp.value = preFolder && (!S.p || preFolder !== S.p.title) ? preFolder : "";
+    folderWrap.append(folderInp);
+
+    const densityWrap = H("div", "ai-field");
+    densityWrap.innerHTML = "<label for='aiDensitySel'>Mappe per PDF</label>";
+    const densitySel = H("select"); densitySel.id = "aiDensitySel";
+    densitySel.innerHTML = `<option value="normal">Auto (2–3 mappe per PDF · consigliato)</option>` +
+      `<option value="single">Compatto (1 mappa per PDF)</option>` +
+      `<option value="dense">Approfondito (3–4 mappe per PDF)</option>`;
+    densityWrap.append(densitySel);
+
+    optRow.append(targetWrap, folderWrap, densityWrap);
+    pdfPane.append(optRow);
+
+    /* ── Configurazione AI (chiave locale) ── */
+    let cfg = MS.ai.getConfig();
+    const cfgDetails = H("details", "ai-box");
+    cfgDetails.open = !MS.ai.hasKey(cfg);
+    const cfgSummary = H("summary");
+    function updateCfgSummary() {
+      const c = MS.ai.getConfig();
+      const mod = c.provider === "openai" ? c.openaiModel : c.geminiModel;
+      const pname = c.provider === "openai" ? "OpenAI" : "Google Gemini";
+      cfgSummary.textContent = MS.ai.hasKey(c)
+        ? `Impostazioni AI: ${pname} (${mod}) · chiave salvata in locale`
+        : "Impostazioni AI: inserisci la tua chiave API (salvata solo qui)";
+    }
+    updateCfgSummary();
+    cfgDetails.append(cfgSummary);
+
+    const cfgRow = H("div", "ai-row");
+    const provWrap = H("div", "ai-field");
+    provWrap.innerHTML = "<label for='aiProvSel'>Servizio AI</label>";
+    const provSel = H("select"); provSel.id = "aiProvSel";
+    Object.entries(MS.ai.PROVIDERS).forEach(([k, info]) => {
+      const op = H("option", "", info.label); op.value = k; provSel.append(op);
+    });
+    provSel.value = cfg.provider;
+    provWrap.append(provSel);
+
+    const modWrap = H("div", "ai-field");
+    modWrap.innerHTML = "<label for='aiModelInp'>Modello</label>";
+    const modInp = H("input"); modInp.id = "aiModelInp"; modInp.type = "text";
+    modInp.setAttribute("list", "aiModelList");
+    const modList = H("datalist"); modList.id = "aiModelList";
+    modWrap.append(modInp, modList);
+
+    const keyWrap = H("div", "ai-field");
+    const keyHead = H("label"); keyHead.setAttribute("for", "aiKeyInp");
+    const keyLink = H("a"); keyLink.target = "_blank"; keyLink.rel = "noopener";
+    keyLink.style.cssText = "float:right;font-weight:500";
+    keyHead.textContent = "API Key "; keyHead.append(keyLink);
+    const keyGroup = H("div", "ai-key-wrap");
+    const keyInp = H("input"); keyInp.id = "aiKeyInp"; keyInp.type = "password"; keyInp.autocomplete = "off";
+    const keyEye = H("button", "ib", MS.icon("eye", 16)); keyEye.type = "button"; keyEye.title = "Mostra/nascondi chiave";
+    keyEye.onclick = () => { keyInp.type = keyInp.type === "password" ? "text" : "password"; };
+    keyGroup.append(keyInp, keyEye);
+    keyWrap.append(keyHead, keyGroup);
+
+    function syncCfgFieldsFromState(provider) {
+      const c = MS.ai.getConfig();
+      const meta = MS.ai.PROVIDERS[provider] || MS.ai.PROVIDERS.gemini;
+      modList.textContent = "";
+      meta.models.forEach((m) => { const o = H("option"); o.value = m; modList.append(o); });
+      modInp.value = provider === "openai" ? c.openaiModel : c.geminiModel;
+      keyInp.value = provider === "openai" ? c.openaiKey : c.geminiKey;
+      keyInp.placeholder = meta.keyHint;
+      keyLink.href = meta.keyUrl;
+      keyLink.textContent = "Ottieni chiave";
+    }
+    syncCfgFieldsFromState(cfg.provider);
+
+    function persistCfgInputs() {
+      const p = provSel.value === "openai" ? "openai" : "gemini";
+      const patch = { provider: p };
+      if (p === "openai") { patch.openaiKey = keyInp.value; patch.openaiModel = modInp.value; }
+      else { patch.geminiKey = keyInp.value; patch.geminiModel = modInp.value; }
+      cfg = MS.ai.saveConfig(patch);
+      updateCfgSummary();
+      return cfg;
+    }
+
+    provSel.onchange = () => {
+      syncCfgFieldsFromState(provSel.value);
+      persistCfgInputs();
+    };
+    keyInp.onchange = persistCfgInputs;
+    modInp.onchange = persistCfgInputs;
+
+    cfgRow.append(provWrap, modWrap);
+    cfgDetails.append(cfgRow, keyWrap);
+
+    const cfgBtnRow = H("div"); cfgBtnRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px";
+    const testBtn = H("button", "btn", "Salva e verifica chiave");
+    const cfgMsg = H("span", "muted");
+    testBtn.onclick = async () => {
+      const patch = persistCfgInputs();
+      testBtn.disabled = true;
+      cfgMsg.textContent = "Verifica in corso…";
+      try {
+        const okMsg = await MS.ai.testConnection(patch);
+        cfgMsg.textContent = okMsg;
+        statusBox.hidden = false;
+        statusBox.className = "ai-status ok";
+        statusBox.textContent = okMsg;
+        cfgDetails.open = false;
+      } catch (e) {
+        const errTxt = e && e.message ? e.message : String(e);
+        cfgMsg.textContent = errTxt;
+        statusBox.hidden = false;
+        statusBox.className = "ai-status err";
+        statusBox.textContent = errTxt;
+      } finally { testBtn.disabled = false; }
+    };
+    cfgBtnRow.append(testBtn, cfgMsg);
+    cfgDetails.append(cfgBtnRow);
+    pdfPane.append(cfgDetails);
+
+    const statusBox = H("div", "ai-status");
+    statusBox.hidden = true;
+    pdfPane.append(statusBox);
+
+    const actRow = H("div", "ai-actions");
+    const genBtn = H("button", "btn primary");
+    genBtn.append(MS.icon("agent", 16), document.createTextNode(" Genera mappe e riassunti"));
+    const cancelBtn = H("button", "btn", "Chiudi");
+    cancelBtn.onclick = closeDlg;
+    actRow.append(genBtn, cancelBtn);
+    pdfPane.append(actRow);
+
+    genBtn.onclick = async () => {
+      if (running) return;
+      persistCfgInputs();
+      if (!selectedFiles.length) { toast("Seleziona almeno un PDF."); return; }
+      if (!MS.ai.hasKey()) {
+        cfgDetails.open = true;
+        statusBox.hidden = false; statusBox.className = "ai-status err";
+        statusBox.textContent = "Inserisci prima la tua API Key AI qui sopra (puoi creare una chiave gratuita Google Gemini dal link «Ottieni chiave»).";
+        keyInp.focus();
+        return;
+      }
+      running = true;
+      aborter = new AbortController();
+      genBtn.disabled = true; pickBtn.disabled = true; clearFilesBtn.disabled = true; testBtn.disabled = true;
+      cancelBtn.textContent = "Interrompi";
+      statusBox.hidden = false; statusBox.className = "ai-status";
+
+      let mode = targetSel.value;
+      let nextNum = mode === "add" ? maxMapNumber(S.p) + 1 : 1;
+      let totalMaps = 0;
+      let firstCreatedId = null;
+
+      try {
+        for (let i = 0; i < selectedFiles.length; i++) {
+          const f = selectedFiles[i];
+          const prefix = `[${i + 1}/${selectedFiles.length}] ${f.name}: `;
+          statusBox.textContent = prefix + "invio all'AI…";
+          const res = await MS.ai.generateFromFile(f, {
+            folder: folderInp.value.trim(),
+            startNum: nextNum,
+            density: densitySel.value,
+          }, {
+            signal: aborter.signal,
+            onProgress: (msg) => { statusBox.textContent = prefix + msg; },
+          });
+          const firstId = applyGeneratedMaps(res.maps, mode, folderInp.value.trim(), i === 0);
+          if (!firstCreatedId && firstId) firstCreatedId = firstId;
+          mode = "add";
+          nextNum = maxMapNumber(S.p) + 1;
+          totalMaps += res.maps.length;
+        }
+        statusBox.className = "ai-status ok";
+        statusBox.textContent = `Completato: create ${totalMaps} ${totalMaps === 1 ? "mappa" : "mappe"} con riassunto pronto!`;
+        if (firstCreatedId) setMap(firstCreatedId);
+        closeDlg();
+        if (MS.gd && MS.gd.active) {
+          toast(`Create ${totalMaps} mappe con riassunto!`, "Salva su Drive", () => save(), 8000);
+        } else {
+          toast(`Create ${totalMaps} mappe con riassunto pronto nella tab Riassunto!`, null, null, 6000);
+        }
+      } catch (e) {
+        if (e && e.name === "AbortError") {
+          statusBox.className = "ai-status";
+          statusBox.textContent = totalMaps
+            ? `Operazione interrotta. Salvate comunque ${totalMaps} mappe già generate.`
+            : "Operazione annullata.";
+        } else {
+          statusBox.className = "ai-status err";
+          statusBox.textContent = (e && e.message) ? e.message : String(e);
+        }
+      } finally {
+        running = false;
+        aborter = null;
+        genBtn.disabled = false; pickBtn.disabled = false; clearFilesBtn.disabled = false; testBtn.disabled = false;
+        cancelBtn.textContent = "Chiudi";
+      }
+    };
+
+    /* ── Tab 2: Incolla JSON da Chat AI (senza API Key) ── */
+    pastePane.append(H("p", "muted", "Se usi già l'app di Gemini, ChatGPT o Claude senza API key: copia questo prompt, allega il PDF nella chat e incolla qui il JSON ottenuto."));
+    const promptRow = H("div"); promptRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px";
+    const copyPromptBtn = H("button", "btn");
+    copyPromptBtn.append(MS.icon("copy", 15), document.createTextNode(" 1. Copia prompt per Chat AI"));
+    copyPromptBtn.onclick = async () => {
+      const pTxt = MS.ai.buildPrompt({
+        fileName: "Lezione.pdf",
+        folder: folderInp.value.trim(),
+        startNum: targetSel.value === "add" ? maxMapNumber(S.p) + 1 : 1,
+        density: densitySel.value,
+      });
+      try { await navigator.clipboard.writeText(pTxt); toast("Prompt copiato! Incollalo in Gemini/ChatGPT insieme al PDF."); }
+      catch (e) { prompt("Copia il prompt:", pTxt); }
+    };
+    promptRow.append(copyPromptBtn);
+    pastePane.append(promptRow);
+
+    const jsonField = H("div", "ai-field");
+    jsonField.innerHTML = "<label for='aiPasteArea'>2. Incolla qui la risposta JSON</label>";
+    const pasteArea = H("textarea", "ai-textarea"); pasteArea.id = "aiPasteArea";
+    pasteArea.placeholder = '{ "folder": "Nome lezione", "maps": [ ... ] }';
+    jsonField.append(pasteArea);
+    pastePane.append(jsonField);
+
+    const pasteOpt = H("div", "ai-row");
+    const pasteFolderWrap = H("div", "ai-field");
+    pasteFolderWrap.innerHTML = "<label for='aiPasteFolder'>Cartella / modulo (opzionale)</label>";
+    const pasteFolderInp = H("input"); pasteFolderInp.id = "aiPasteFolder"; pasteFolderInp.type = "text";
+    pasteFolderInp.placeholder = "Es. 19. Nome lezione";
+    pasteFolderWrap.append(pasteFolderInp);
+
+    const pasteModeWrap = H("div", "ai-field");
+    pasteModeWrap.innerHTML = "<label for='aiPasteMode'>Dove inserire le mappe</label>";
+    const pasteModeSel = H("select"); pasteModeSel.id = "aiPasteMode";
+    pasteModeSel.innerHTML = `<option value="add">Aggiungi al progetto aperto</option><option value="new">Crea nuovo progetto</option>`;
+    pasteModeSel.value = canDefaultAppend ? "add" : "new";
+    pasteModeWrap.append(pasteModeSel);
+    pasteOpt.append(pasteFolderWrap, pasteModeWrap);
+    pastePane.append(pasteOpt);
+
+    const pasteStatus = H("div", "ai-status err"); pasteStatus.hidden = true;
+    pastePane.append(pasteStatus);
+
+    const pasteAct = H("div", "ai-actions");
+    const impBtn = H("button", "btn primary", "Importa mappe e riassunti");
+    const closeBtn2 = H("button", "btn", "Chiudi"); closeBtn2.onclick = closeDlg;
+    impBtn.onclick = () => {
+      try {
+        const res = MS.ai.parseGeneratedJson(pasteArea.value, {
+          folder: pasteFolderInp.value.trim(),
+          startNum: pasteModeSel.value === "add" ? maxMapNumber(S.p) + 1 : 1,
+        });
+        applyGeneratedMaps(res.maps, pasteModeSel.value, pasteFolderInp.value.trim(), true);
+        closeDlg();
+        toast(`Importate ${res.maps.length} ${res.maps.length === 1 ? "mappa" : "mappe"}!`);
+      } catch (e) {
+        pasteStatus.hidden = false;
+        pasteStatus.textContent = e && e.message ? e.message : String(e);
+      }
+    };
+    pasteAct.append(impBtn, closeBtn2);
+    pastePane.append(pasteAct);
+
+    body.append(pdfPane, pastePane);
+    card.append(head, body);
+    dlg.append(card);
+    dlg.onmousedown = (e) => { if (e.target === dlg && !running) closeDlg(); };
+  }
 
   /* ── guida rapida ── */
   function openHelp() {
@@ -1748,7 +2162,7 @@
     S.p = p; S.mapId = p.maps[0].id; S.last = snap(); setView("map", true); renderAll(); fit(false, null, true); setDirty(wasDirty);
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => { });
     if (!store.get("ms.seenHelp") && !window.MS_PRELOAD && !gdAuth) { store.set("ms.seenHelp", "1"); setTimeout(() => toast("Prima volta qui? La guida rapida è nel pulsante ?", "Aprila", openHelp, 9000), 800); }
-    window.MSApp = { ws: MS.ws, gd: MS.gd, openDriveDialog, S, goto, select, build, fit, commit, curMap, save, setView, relayout, openFiles, importFolderItems, loadProject, svgString };     // per i test e per chi vuole estenderla
+    window.MSApp = { ws: MS.ws, gd: MS.gd, ai: MS.ai, openDriveDialog, openPdfAiDialog, S, goto, select, build, fit, commit, curMap, save, setView, relayout, openFiles, importFolderItems, loadProject, svgString };     // per i test e per chi vuole estenderla
     if (gdAuth && gdAuth.error) toast("Accesso Google Drive annullato: " + gdAuth.error);
     else if (gdAuth && gdAuth.ok) {
       if (gdAuth.pending === "picker") openDriveDialog();

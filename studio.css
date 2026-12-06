@@ -2155,3 +2155,116 @@ label.f {
 .chip .ic {
   opacity: .7
 }
+
+/* ── generatore AI da PDF (iPad / mobile / desktop) ── */
+.ai-card {
+  width: min(680px, 100%);
+}
+
+.ai-tabs {
+  display: inline-flex;
+  margin-bottom: 12px;
+}
+
+.ai-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.ai-field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.ai-field input,
+.ai-field select,
+.ai-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.ai-textarea {
+  min-height: 170px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.ai-key-wrap {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ai-key-wrap input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ai-file-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.ai-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.ai-box summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.ai-status {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.ai-status.ok {
+  border-color: #2f7d4c66;
+  background: #2f7d4c14;
+}
+
+.ai-status.err {
+  border-color: #b43c3c66;
+  background: #b43c3c14;
+}
+
+.ai-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 14px;
+}
