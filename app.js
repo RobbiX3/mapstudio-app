@@ -1585,7 +1585,9 @@
 
   function gdMenu() {
     const r = $("#gdChip").getBoundingClientRect();
+    const hasTok = !!(MS.gd && MS.gd.getToken());
     showMenu([
+      !hasTok && MS.gd && MS.gd.fileId ? ["Ricollega Google Drive…", () => { flushPendingEdits(); autosave(); MS.gd.startAuth("open:" + MS.gd.fileId); }] : null,
       ["Aggiorna ora da Google Drive", async () => {
         try { await MS.gd.pullLatest(); }
         catch (e) { if (e && e.code === "AUTH_REQUIRED") openDriveDialog("open:" + MS.gd.fileId); }
@@ -1774,6 +1776,27 @@
     renderAll();
     if (firstFocus && firstId) setMap(firstId);
     return firstId;
+  }
+
+  async function afterAiMapsCreated(totalMaps) {
+    const noun = totalMaps === 1 ? "mappa" : "mappe";
+    if (MS.gd && MS.gd.active) {
+      if (MS.gd.getToken()) {
+        try {
+          await MS.gd.saveProject(S.p);
+          toast(`Create e salvate su Google Drive ${totalMaps} ${noun} con riassunto!`, null, null, 7000);
+          return;
+        } catch (e) {
+          if (!e || e.code !== "AUTH_REQUIRED") {
+            toast(`Create ${totalMaps} ${noun}, ma errore Drive: ` + (e && e.message ? e.message : e), "Riprova", () => save(), 9000);
+            return;
+          }
+        }
+      }
+      toast(`Create ${totalMaps} ${noun}! Ricollega Google per sincronizzarle sugli altri dispositivi`, "Salva su Drive", () => save(), 9000);
+    } else {
+      toast(`Create ${totalMaps} ${noun} in locale. Per vederle sugli altri dispositivi:`, "Collega Drive", () => openDriveDialog(), 9000);
+    }
   }
 
   function openPdfAiDialog(preItems, preFolder, preAppend) {
@@ -2061,11 +2084,7 @@
         statusBox.textContent = `Completato: create ${totalMaps} ${totalMaps === 1 ? "mappa" : "mappe"} con riassunto pronto!`;
         if (firstCreatedId) setMap(firstCreatedId);
         closeDlg();
-        if (MS.gd && MS.gd.active) {
-          toast(`Create ${totalMaps} mappe con riassunto!`, "Salva su Drive", () => save(), 8000);
-        } else {
-          toast(`Create ${totalMaps} mappe con riassunto pronto nella tab Riassunto!`, null, null, 6000);
-        }
+        await afterAiMapsCreated(totalMaps);
       } catch (e) {
         if (e && e.name === "AbortError") {
           statusBox.className = "ai-status";
@@ -2137,7 +2156,7 @@
     const pasteAct = H("div", "ai-actions");
     const impBtn = H("button", "btn primary", "Importa mappe e riassunti");
     const closeBtn2 = H("button", "btn", "Chiudi"); closeBtn2.onclick = closeDlg;
-    impBtn.onclick = () => {
+    impBtn.onclick = async () => {
       try {
         const pStyle = projectFolderStyle(S.p);
         const isAdd = pasteModeSel.value === "add";
@@ -2149,7 +2168,7 @@
         });
         applyGeneratedMaps(res.maps, pasteModeSel.value, pasteFolderInp.value.trim(), true);
         closeDlg();
-        toast(`Importate ${res.maps.length} ${res.maps.length === 1 ? "mappa" : "mappe"}!`);
+        await afterAiMapsCreated(res.maps.length);
       } catch (e) {
         pasteStatus.hidden = false;
         pasteStatus.textContent = e && e.message ? e.message : String(e);
@@ -2219,6 +2238,25 @@
     }
   }
 
+  let lastDriveCheckAt = 0;
+  async function checkDriveRemoteUpdate(force) {
+    if (!MS.gd || !MS.gd.active || !MS.gd.fileId || !MS.gd.getToken() || MS.gd.status === "busy") return false;
+    const now = Date.now();
+    if (!force && now - lastDriveCheckAt < 15000) return false;
+    lastDriveCheckAt = now;
+    try {
+      const remote = await MS.gd.getMeta(MS.gd.fileId);
+      if (remote && remote.modifiedTime && MS.gd.modifiedTime && remote.modifiedTime !== MS.gd.modifiedTime) {
+        if (!S.dirty) {
+          await MS.gd.openFileById(MS.gd.fileId);
+          return true;
+        }
+        toast("Su Google Drive c'è una versione più recente («" + MS.gd.fileName + "»)", "Aggiorna", () => MS.gd.pullLatest(), 9000);
+      }
+    } catch (e) { /* offline o sessione scaduta */ }
+    return false;
+  }
+
   function start() {
     if (MS.gd) MS.gd.init({ loadProject, isDirty: () => S.dirty, markSaved: () => { setDirty(false); autosave(); }, toast });
     const wasDirty = store.get("ms.auto.dirty") === "1";
@@ -2231,7 +2269,9 @@
     S.p = p; S.mapId = p.maps[0].id; S.last = snap(); setView("map", true); renderAll(); fit(false, null, true); setDirty(wasDirty);
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => { });
     if (!store.get("ms.seenHelp") && !window.MS_PRELOAD && !gdAuth) { store.set("ms.seenHelp", "1"); setTimeout(() => toast("Prima volta qui? La guida rapida è nel pulsante ?", "Aprila", openHelp, 9000), 800); }
-    window.MSApp = { ws: MS.ws, gd: MS.gd, ai: MS.ai, openDriveDialog, openPdfAiDialog, S, goto, select, build, fit, commit, curMap, save, setView, relayout, openFiles, importFolderItems, loadProject, svgString };     // per i test e per chi vuole estenderla
+    window.MSApp = { ws: MS.ws, gd: MS.gd, ai: MS.ai, openDriveDialog, openPdfAiDialog, checkDriveRemoteUpdate, S, goto, select, build, fit, commit, curMap, save, setView, relayout, openFiles, importFolderItems, loadProject, svgString };     // per i test e per chi vuole estenderla
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) checkDriveRemoteUpdate(false); });
+    window.addEventListener("focus", () => checkDriveRemoteUpdate(false));
     window.addEventListener("hashchange", () => {
       const nextAuth = MS.gd ? MS.gd.consumeRedirect() : null;
       if (nextAuth) handleDriveAuthResult(nextAuth);
