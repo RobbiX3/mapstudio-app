@@ -26,7 +26,7 @@
     p: null, mapId: null, view: "map", sel: new Set(), selEdge: null, selMap: null,
     tool: "select", labels: true, snap: false, focus: false, branch: false,
     undo: [], redo: [], last: "", dirty: false, file: null, studyMap: "all", summaryMap: null, cloze: {}, editDetail: false, editSummary: false, sumEditor: null,
-    tree: null, hidden: new Set(), hover: null, space: false, q: "", openFolders: new Set(), folders: [],
+    tree: null, hidden: new Set(), hover: null, space: false, q: "", openFolders: new Set(), folders: [], installPrompt: null,
   };
   const R = { nodes: {}, edges: {} };
   const cams = {};
@@ -377,8 +377,21 @@
   }
 
   /* ── interazione con il mouse / tocco ── */
-  let drag = null;
+  let drag = null, lpT = 0;
+  const clearLP = () => { if (lpT) { clearTimeout(lpT); lpT = 0; } };
+  const startLP = (e) => {
+    if (e.pointerType !== "touch") return;
+    clearLP();
+    const cx = e.clientX, cy = e.clientY, tgt = e.target;
+    lpT = setTimeout(() => {
+      lpT = 0;
+      if (isPinchingSvg() || (drag && drag.moved)) return;
+      cancelMapDrag();
+      onCtx({ target: tgt, clientX: cx, clientY: cy, preventDefault() { } });
+    }, 520);
+  };
   function cancelMapDrag() {
+    clearLP();
     if (!drag) return;
     if (drag.type === "box") drag.rect.remove();
     else if (drag.type === "connect") { drag.line.remove(); paintSel(); }
@@ -409,6 +422,7 @@
     closeInline(true); hideMenu();
     const t = e.target, m = curMap(); if (!m) return;
     const nodeG = t.closest(".n"), labG = t.closest(".lab"), port = t.closest(".port"), edge = t.closest(".edge"), badge = t.closest(".badge"), fold = t.closest(".fold"), info = t.closest(".info");
+    if ((nodeG || labG) && !port && !fold && !badge && !info) startLP(e);
     const p = toWorld(e);
     try { svg.setPointerCapture && e.pointerId != null && svg.setPointerCapture(e.pointerId); } catch (ex) { }
     if (e.button === 1 || S.tool === "pan" || S.space) { drag = { type: "pan", sx: e.clientX, sy: e.clientY, c0: { ...cam() } }; svg.classList.add("panning"); return; }
@@ -442,14 +456,17 @@
     if (S.tool === "add") { const x = S.snap ? Math.round(p.x / 20) * 20 : p.x, y = S.snap ? Math.round(p.y / 20) * 20 : p.y, from = S.sel.size === 1 ? [...S.sel][0] : null; e.preventDefault(); setTool("select"); newNodeAt(x, y, from); return; }   // preventDefault: il browser non deve togliere il focus all'editor appena aperto
     if (e.shiftKey) { drag = { type: "box", p, rect: el("rect", { class: "rubber" }, gOver), add: e.ctrlKey }; return; }
     drag = { type: "pan", sx: e.clientX, sy: e.clientY, c0: { ...cam() }, bg: true, moved: false }; svg.classList.add("panning");
+    startLP(e);
   }
   function onMove(e) {
-    if (!drag || isPinchingSvg()) return;
+    if (!drag || isPinchingSvg()) { clearLP(); return; }
     if (e.pointerType === "mouse" && e.buttons === 0) { onUp(e); return; }          // il mouse non è più premuto: chiudi il gesto
+    const slop = e.pointerType === "touch" ? 8 : 4;
+    if (drag.sx != null && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > slop) clearLP();
     const m = curMap(); const p = toWorld(e);
-    if (drag.type === "pan") { const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy; if (Math.hypot(dx, dy) > 3) drag.moved = true; const c = cam(); c.x = drag.c0.x + dx; c.y = drag.c0.y + dy; applyCam(); }
+    if (drag.type === "pan") { const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy; if (Math.hypot(dx, dy) > slop) drag.moved = true; const c = cam(); c.x = drag.c0.x + dx; c.y = drag.c0.y + dy; applyCam(); }
     else if (drag.type === "node") {
-      if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return; drag.moved = true;
+      if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < slop) return; drag.moved = true;
       const dx = p.x - drag.p.x, dy = p.y - drag.p.y;
       Object.keys(drag.start).forEach((i) => { const n = nodeById(m, i); let x = drag.start[i].x + dx, y = drag.start[i].y + dy; if (S.snap) { x = Math.round(x / 20) * 20; y = Math.round(y / 20) * 20; } n.x = x; n.y = y; });
       updateGeom(); drawMini();
@@ -469,11 +486,13 @@
   }
   function nodeAt(x, y, skip) { const m = curMap(); return m.nodes.find((n) => n.id !== skip && !S.hidden.has(n.id) && Math.abs(n.x - x) <= n._w / 2 && Math.abs(n.y - y) <= n._h / 2) || null; }
   function onUp(e) {
+    clearLP();
     if (!drag) return; const d = drag; drag = null; svg.classList.remove("panning");
     const m = curMap();
     if (d.type === "node") {
       if (d.moved) commit();
       else if (!d.shift && S.sel.size > 1) select(d.id);
+      else if (!d.shift && app.dataset.right !== "open") openRight();
     } else if (d.type === "label") { if (d.moved) commit(); }
     else if (d.type === "pan") { if (d.bg && !d.moved) clearSel(); }
     else if (d.type === "box") {
@@ -1355,10 +1374,21 @@
     showMenu([["Salva con nome…", () => save(true), "Ctrl+Maiusc+S"], null, ["Mappa corrente come immagine SVG", () => m && download(slug(m.title) + ".svg", svgString(m, true), "image/svg+xml")], ["Mappa corrente come immagine PNG", () => m && exportPNG(m)],
     ["Tutto il progetto in Markdown", () => download(slug(S.p.title) + ".md", MS.markdown(S.p), "text/markdown")], ["Progetto come file .json", () => download(slug(S.p.title) + ".mapstudio.json", MS.serialize(S.p, true), "application/json")], null, ["Stampa la mappa", () => { fit(false); setTimeout(() => window.print(), 80); }]], r.left, r.bottom + 6);
   }
+  async function installApp() {
+    if (!S.installPrompt) return;
+    const pr = S.installPrompt;
+    S.installPrompt = null;
+    try { await pr.prompt(); await pr.userChoice; } catch (e) { }
+  }
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); S.installPrompt = e; });
+  window.addEventListener("appinstalled", () => { S.installPrompt = null; toast("Map Studio installata come app sul dispositivo!"); });
+
   function openMenu() {
     const r = $("#btnOpen").getBoundingClientRect();
     const recGd = MS.gd && MS.gd.recall();
-    showMenu([MS.gd ? ["Apri / salva su Google Drive…", () => openDriveDialog()] : null,
+    showMenu([S.installPrompt ? ["Installa app sul dispositivo", installApp] : null,
+    S.installPrompt ? null : null,
+    MS.gd ? ["Apri / salva su Google Drive…", () => openDriveDialog()] : null,
     recGd ? ["Riprendi da Drive («" + recGd.name + "»)", () => resumeDriveFile()] : null,
     MS.gd ? null : null,
     MS.ws.supported() ? ["Apri una cartella di lavoro (con l'agente)…", () => MS.ws.pick()] : null,
@@ -1428,6 +1458,8 @@
   if ($("#btnTopMore")) $("#btnTopMore").onclick = () => {
     const r = $("#btnTopMore").getBoundingClientRect(), m = curMap();
     showMenu([
+      S.installPrompt ? ["Installa app sul dispositivo", installApp] : null,
+      S.installPrompt ? null : null,
       ["Esporta / Scarica…", exportMenu],
       ["Salva con nome…", () => save(true)],
       m ? ["Mappa corrente (PNG)", () => exportPNG(m)] : null,
