@@ -1733,6 +1733,23 @@
     return maxN;
   }
 
+  function projectFolderStyle(project) {
+    const folders = [];
+    let maxFolderNum = 0, pad = 2;
+    ((project && project.maps) || []).forEach((m) => {
+      const f = String(m.folder || "").trim();
+      if (!f) return;
+      if (!folders.includes(f)) folders.push(f);
+      const hit = f.match(/^\s*(\d+)\s*[\.\-–:]/);
+      if (hit) {
+        const n = Number(hit[1]) || 0;
+        if (n > maxFolderNum) maxFolderNum = n;
+        if (hit[1].length > pad) pad = hit[1].length;
+      }
+    });
+    return { folders, maxFolderNum, nextNum: maxFolderNum + 1, pad };
+  }
+
   function applyGeneratedMaps(newMaps, targetMode, folderHint, firstFocus) {
     if (!newMaps.length) return null;
     if (targetMode === "new") {
@@ -1857,10 +1874,11 @@
     targetSel.value = canDefaultAppend ? "add" : "new";
     targetWrap.append(targetSel);
 
+    const fStyle = projectFolderStyle(S.p);
     const folderWrap = H("div", "ai-field");
     folderWrap.innerHTML = "<label for='aiFolderInp'>Cartella / modulo (opzionale)</label>";
     const folderInp = H("input"); folderInp.id = "aiFolderInp"; folderInp.type = "text";
-    folderInp.placeholder = "Es. Lezione 19 · Nomi automatici dal PDF";
+    folderInp.placeholder = `Es. ${String(fStyle.nextNum).padStart(fStyle.pad, "0")}. Titolo lezione (vuoto = auto)`;
     folderInp.value = preFolder && (!S.p || preFolder !== S.p.title) ? preFolder : "";
     folderWrap.append(folderInp);
 
@@ -2010,7 +2028,9 @@
       statusBox.hidden = false; statusBox.className = "ai-status";
 
       let mode = targetSel.value;
+      const curStyle = projectFolderStyle(S.p);
       let nextNum = mode === "add" ? maxMapNumber(S.p) + 1 : 1;
+      let nextFolderNum = mode === "add" ? curStyle.nextNum : 1;
       let totalMaps = 0;
       let firstCreatedId = null;
 
@@ -2022,6 +2042,9 @@
           const res = await MS.ai.generateFromFile(f, {
             folder: folderInp.value.trim(),
             startNum: nextNum,
+            folderNum: nextFolderNum,
+            folderPad: curStyle.pad,
+            existingFolders: mode === "add" ? curStyle.folders : [],
             density: densitySel.value,
           }, {
             signal: aborter.signal,
@@ -2031,6 +2054,7 @@
           if (!firstCreatedId && firstId) firstCreatedId = firstId;
           mode = "add";
           nextNum = maxMapNumber(S.p) + 1;
+          nextFolderNum = projectFolderStyle(S.p).nextNum;
           totalMaps += res.maps.length;
         }
         statusBox.className = "ai-status ok";
@@ -2067,10 +2091,15 @@
     const promptRow = H("div"); promptRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px";
     const copyPromptBtn = H("button", "btn", MS.icon("copy", 15) + " 1. Copia prompt per Chat AI");
     copyPromptBtn.onclick = async () => {
+      const pStyle = projectFolderStyle(S.p);
+      const isAdd = targetSel.value === "add";
       const pTxt = MS.ai.buildPrompt({
         fileName: "Lezione.pdf",
         folder: folderInp.value.trim(),
-        startNum: targetSel.value === "add" ? maxMapNumber(S.p) + 1 : 1,
+        startNum: isAdd ? maxMapNumber(S.p) + 1 : 1,
+        folderNum: isAdd ? pStyle.nextNum : 1,
+        folderPad: pStyle.pad,
+        existingFolders: isAdd ? pStyle.folders : [],
         density: densitySel.value,
       });
       try { await navigator.clipboard.writeText(pTxt); toast("Prompt copiato! Incollalo in Gemini/ChatGPT insieme al PDF."); }
@@ -2110,9 +2139,13 @@
     const closeBtn2 = H("button", "btn", "Chiudi"); closeBtn2.onclick = closeDlg;
     impBtn.onclick = () => {
       try {
+        const pStyle = projectFolderStyle(S.p);
+        const isAdd = pasteModeSel.value === "add";
         const res = MS.ai.parseGeneratedJson(pasteArea.value, {
           folder: pasteFolderInp.value.trim(),
-          startNum: pasteModeSel.value === "add" ? maxMapNumber(S.p) + 1 : 1,
+          startNum: isAdd ? maxMapNumber(S.p) + 1 : 1,
+          folderNum: isAdd ? pStyle.nextNum : 1,
+          folderPad: pStyle.pad,
         });
         applyGeneratedMaps(res.maps, pasteModeSel.value, pasteFolderInp.value.trim(), true);
         closeDlg();
@@ -2150,6 +2183,42 @@
   $("#btnHelp").onclick = openHelp;
 
   const savedTheme = store.get("ms.theme"); if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+  function handleDriveAuthResult(gdAuth) {
+    if (!gdAuth) return;
+    if (gdAuth.fromApk && !window.MapStudioAndroid && /Android/i.test(navigator.userAgent || "") && gdAuth.rawHash) {
+      const intentUri = "intent://robbix3.github.io/mapstudio-app/" + gdAuth.rawHash + "#Intent;scheme=https;package=io.github.robbix3.mapstudio;end";
+      const dlg = $("#dlg"); dlg.textContent = ""; dlg.hidden = false;
+      const card = H("div", "dlg-card");
+      card.innerHTML = "<div class='dlg-head'><b>Accesso Google completato</b></div>" +
+        "<div class='detail'><p>Torna subito nell'app Android <b>Map Studio</b> per completare il collegamento a Google Drive.</p></div>";
+      const row = H("div", "ai-actions");
+      const openApk = H("a", "btn primary", "Apri app Map Studio");
+      openApk.href = intentUri;
+      const stayBtn = H("button", "btn", "Resta qui");
+      stayBtn.onclick = () => { dlg.hidden = true; dlg.textContent = ""; };
+      row.append(openApk, stayBtn); card.append(row); dlg.append(card);
+      try { location.replace(intentUri); } catch (e) { }
+      return;
+    }
+    if (gdAuth.error) { toast("Accesso Google Drive annullato: " + gdAuth.error); return; }
+    if (gdAuth.ok) {
+      if (gdAuth.pending === "picker") openDriveDialog();
+      else if (gdAuth.pending && gdAuth.pending.startsWith("open:")) MS.gd.openFileById(gdAuth.pending.slice(5)).catch(() => { });
+      else if (gdAuth.pending === "save") {
+        const rec = MS.gd.recall();
+        if (rec) {
+          MS.gd.attach(rec);
+          setDirty(true);
+          MS.gd.saveProject(S.p).catch((e) => toast("Errore salvataggio Drive: " + (e && e.message ? e.message : e)));
+        }
+      } else {
+        const rec = MS.gd.recall();
+        if (rec) { MS.gd.attach(rec); MS.gd.openFileById(rec.id).catch(() => { }); }
+        else toast("Google Drive collegato.");
+      }
+    }
+  }
+
   function start() {
     if (MS.gd) MS.gd.init({ loadProject, isDirty: () => S.dirty, markSaved: () => { setDirty(false); autosave(); }, toast });
     const wasDirty = store.get("ms.auto.dirty") === "1";
@@ -2163,19 +2232,12 @@
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => { });
     if (!store.get("ms.seenHelp") && !window.MS_PRELOAD && !gdAuth) { store.set("ms.seenHelp", "1"); setTimeout(() => toast("Prima volta qui? La guida rapida è nel pulsante ?", "Aprila", openHelp, 9000), 800); }
     window.MSApp = { ws: MS.ws, gd: MS.gd, ai: MS.ai, openDriveDialog, openPdfAiDialog, S, goto, select, build, fit, commit, curMap, save, setView, relayout, openFiles, importFolderItems, loadProject, svgString };     // per i test e per chi vuole estenderla
-    if (gdAuth && gdAuth.error) toast("Accesso Google Drive annullato: " + gdAuth.error);
-    else if (gdAuth && gdAuth.ok) {
-      if (gdAuth.pending === "picker") openDriveDialog();
-      else if (gdAuth.pending && gdAuth.pending.startsWith("open:")) MS.gd.openFileById(gdAuth.pending.slice(5)).catch(() => { });
-      else if (gdAuth.pending === "save") {
-        const rec = MS.gd.recall();
-        if (rec) {
-          MS.gd.attach(rec);
-          setDirty(true);
-          MS.gd.saveProject(S.p).catch((e) => toast("Errore salvataggio Drive: " + (e && e.message ? e.message : e)));
-        }
-      } else toast("Google Drive collegato.");
-    } else if (!gdAuth && !window.MS_PRELOAD && MS.gd && MS.gd.isLinked()) {
+    window.addEventListener("hashchange", () => {
+      const nextAuth = MS.gd ? MS.gd.consumeRedirect() : null;
+      if (nextAuth) handleDriveAuthResult(nextAuth);
+    });
+    if (gdAuth) handleDriveAuthResult(gdAuth);
+    else if (!window.MS_PRELOAD && MS.gd && MS.gd.isLinked()) {
       const rec = MS.gd.recall();
       if (rec) {
         if (wasDirty) {
@@ -2185,7 +2247,7 @@
         } else if (MS.gd.getToken()) MS.gd.openFileById(rec.id).catch(() => { });
         else {
           MS.gd.attach(rec);
-          toast("Ultimo file Drive: «" + rec.name + "»", "Apri da Drive", () => { flushPendingEdits(); autosave(); MS.gd.startAuth("open:" + rec.id); }, 9000);
+          toast("Sessione Drive scaduta (1h): stai lavorando sulla copia locale", "Ricollega", () => { flushPendingEdits(); autosave(); MS.gd.startAuth("open:" + rec.id); }, 7000);
         }
       }
     }

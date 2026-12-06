@@ -79,10 +79,26 @@
     const fileName = String(o.fileName || "Lezione.pdf");
     const folder = String(o.folder || "").trim();
     const startNum = Math.max(1, Number(o.startNum) || 1);
+    const folderNum = Number(o.folderNum) > 0 ? Number(o.folderNum) : 0;
+    const folderPad = Math.max(1, Number(o.folderPad) || 2);
+    const existingFolders = Array.isArray(o.existingFolders) ? o.existingFolders.filter(Boolean) : [];
     const density = o.density === "single" ? "1" : o.density === "dense" ? "3-4" : "2-3";
-    const folderRule = folder
-      ? `Imposta il campo "folder" esattamente a "${folder}" su tutte le mappe generate da questo documento.`
-      : `Imposta "folder" al titolo sintetico della lezione o del modulo (es. "${MS.niceTitle(fileName)}").`;
+
+    let folderRule;
+    let folderSchemaExample = "01. Titolo della lezione";
+    if (folder) {
+      folderRule = `Imposta il campo "folder" esattamente a "${folder}" su tutte le mappe generate da questo documento.`;
+      folderSchemaExample = folder;
+    } else if (folderNum > 0) {
+      const prefix = String(folderNum).padStart(folderPad, "0") + ". ";
+      const styleHint = existingFolders.length
+        ? ` Nel progetto esistono già queste cartelle di lezione: ${existingFolders.slice(-4).map((f) => `"${f}"`).join(", ")}.`
+        : "";
+      folderRule = `Imposta "folder" seguendo esattamente la numerazione e lo stile del corso:${styleHint} DEVE iniziare con "${prefix}" seguito da un titolo italiano sintetico e chiaro dell'argomento principale trattato nel PDF (es. "${prefix}Titolo della lezione"), ricavato dal contenuto reale (NON copiare nomi tecnici del file come "Mercatorum", "SelezionePart" o underscore). Tutte le mappe di questo PDF devono avere esattamente lo stesso campo "folder".`;
+      folderSchemaExample = prefix + "Titolo della lezione";
+    } else {
+      folderRule = `Imposta "folder" a un titolo italiano sintetico e chiaro dell'argomento della lezione (ricavato dal contenuto reale del PDF, senza underscore o suffissi del file).`;
+    }
 
     return [
       "Sei un esperto progettista didattico universitario.",
@@ -101,11 +117,11 @@
       "",
       "RESTITUISCI SOLO JSON VALIDO (nessun testo prima o dopo) con questo schema:",
       "{",
-      '  "folder": "Nome lezione o modulo",',
+      '  "folder": "' + folderSchemaExample + '",',
       '  "maps": [',
       "    {",
-      '      "title": "1. Titolo argomento",',
-      '      "folder": "Nome lezione o modulo",',
+      '      "title": "' + startNum + '. Titolo argomento",',
+      '      "folder": "' + folderSchemaExample + '",',
       '      "focus_question": "Domanda guida a cui risponde questa mappa?",',
       '      "summary": "Riassunto discorsivo completo in Markdown per studiare senza aver visto la lezione...",',
       '      "root": "id_radice",',
@@ -146,7 +162,6 @@
       throw new Error("La risposta dell'AI non è un JSON valido. Riprova o riduci la densità delle mappe.");
     }
 
-    const defaultFolder = String(o.folder || (data && data.folder) || "").trim();
     let rawMaps;
     if (Array.isArray(data)) rawMaps = data;
     else if (data && Array.isArray(data.maps)) rawMaps = data.maps;
@@ -159,11 +174,30 @@
       throw new Error("Nessuna mappa valida trovata nel JSON generato (mancano nodi o collegamenti).");
     }
 
+    const rawFolder = String(o.folder || (data && data.folder) || (goodSpecs[0] && goodSpecs[0].folder) || "").trim();
+    let defaultFolder = rawFolder;
+    if (!o.folder) {
+      if (!defaultFolder) defaultFolder = MS.niceTitle(o.fallbackTitle || "Lezione").replace(/\bMercatorum\b/gi, "").trim() || "Nuova lezione";
+      if (Number(o.folderNum) > 0) {
+        const prefix = String(Number(o.folderNum)).padStart(Math.max(1, Number(o.folderPad) || 2), "0") + ". ";
+        const withoutNum = defaultFolder.replace(/^\s*\d+\s*[\.\-–:]\s*/, "").trim();
+        defaultFolder = prefix + (withoutNum || "Lezione");
+      }
+    }
+
     const warnings = [];
     const startNum = Math.max(1, Number(o.startNum) || 1);
     const maps = goodSpecs.map((spec, idx) => {
       const copy = Object.assign({}, spec);
-      if (!copy.folder && defaultFolder) copy.folder = defaultFolder;
+      if (o.folder) copy.folder = String(o.folder).trim();
+      else if (Number(o.folderNum) > 0) {
+        const fPrefix = String(Number(o.folderNum)).padStart(Math.max(1, Number(o.folderPad) || 2), "0") + ". ";
+        const curF = String(copy.folder || defaultFolder || "").trim();
+        const stripped = curF.replace(/^\s*\d+\s*[\.\-–:]\s*/, "").trim();
+        copy.folder = fPrefix + (stripped || defaultFolder.replace(/^\s*\d+\s*\.\s*/, "") || "Lezione");
+      } else if (!copy.folder && defaultFolder) {
+        copy.folder = defaultFolder;
+      }
       if (!copy.title) copy.title = (startNum + idx) + ". " + (o.fallbackTitle || "Mappa");
       else if (!/^\d+\s*\./.test(String(copy.title))) copy.title = (startNum + idx) + ". " + copy.title;
       if (copy.summary == null) copy.summary = "";

@@ -1,6 +1,6 @@
 {
-    "apkUrl":  "https://github.com/RobbiX3/mapstudio-app/releases/download/v1.0.3/MapStudio-v1.0.3.apk",
-    "versionCode":  4,
-    "version":  "1.0.3",
-    "notes":  "Svuotamento cache WebView all\u0027avvio + trascinamento nodi su telefono senza apertura dettagli."
+    "apkUrl": "https://github.com/RobbiX3/mapstudio-app/releases/download/v1.0.4/MapStudio-v1.0.4.apk",
+    "versionCode": 5,
+    "version": "1.0.4",
+    "notes": "Ritorno automatico nell'app dopo accesso Google Drive (autoVerify + hashchange + intent handoff) e numerazione automatica cartelle AI."
 }

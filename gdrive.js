@@ -60,21 +60,24 @@
     const params = new URLSearchParams(h.slice(1));
     const cleanUrl = location.pathname + location.search;
     try { history.replaceState(null, "", cleanUrl); } catch (e) { }
+    const state = params.get("state") || "";
+    const fromApk = state.startsWith("apk_");
     const err = params.get("error");
-    if (err) return { error: err };
+    if (err) return { error: err, fromApk, rawHash: h };
     const token = params.get("access_token");
     if (!token) return null;
     gd.setToken(token, params.get("expires_in"));
     const pending = sstore.get(K_PENDING);
     sstore.del(K_PENDING);
-    return { ok: true, pending };
+    return { ok: true, pending, fromApk, rawHash: h };
   };
 
   gd.startAuth = (pendingAction) => {
     const cid = gd.getClientId();
     if (!cid) throw new Error("Inserisci prima il tuo Google OAuth Client ID.");
     if (pendingAction) sstore.set(K_PENDING, pendingAction);
-    const state = Math.random().toString(36).slice(2, 12);
+    const isApk = !!(window.MapStudioAndroid && typeof window.MapStudioAndroid === "object");
+    const state = (isApk ? "apk_" : "web_") + Math.random().toString(36).slice(2, 12);
     const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     u.searchParams.set("client_id", cid);
     u.searchParams.set("redirect_uri", gd.redirectUri());
