@@ -140,7 +140,7 @@ label.f{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px;text-t
 #zoombox button{width:32px;height:32px;border:0;background:transparent;border-radius:8px;font-size:16px}
 #zoombox button:hover{background:var(--panel2)}#zoombox .z{min-width:50px;text-align:center;font-size:12.5px;color:var(--muted)}
 #mini{right:12px;bottom:12px;width:200px;height:130px;cursor:pointer;overflow:hidden}
-#app[data-view=overview] #mini,#app[data-view=frasi] #mini,#app[data-view=ripasso] #mini{display:none}
+#app[data-view=overview] #mini,#app[data-view=frasi] #mini,#app[data-view=ripasso] #mini,#app[data-view=riassunto] #mini{display:none}
 .hint{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:7px 14px;border-radius:20px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:4;white-space:nowrap;max-width:90%}
 .hint.on{opacity:.95}
 #inline{position:absolute;z-index:6}
@@ -164,23 +164,74 @@ label.f{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px;text-t
 .cloze.on{background:var(--hl);color:var(--ink)}
 .prog{height:6px;background:var(--line);border-radius:4px;overflow:hidden;flex:1;min-width:120px}.prog>div{height:100%;background:var(--ok);transition:width .25s}
 
+/* riassunto delle mappe */
+.sum-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:12px 0 18px;box-shadow:0 2px 10px #0000000a}
+.sum-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.sum-meta{flex:1;min-width:220px}
+.sum-meta h3{margin:4px 0 2px;font-size:1.15rem;color:var(--ink)}
+.sum-q{margin:4px 0 0;color:var(--muted);font-size:13.5px;font-style:italic}
+.sum-badge{display:inline-block;font-size:11.5px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:20px;padding:2px 10px;margin-bottom:8px}
+.sum-body{font-size:15px;line-height:1.68}
+.sum-body h3,.sum-body h4,.sum-body h5{color:var(--accent)}
+.sum-edit{margin-top:8px}
+.top-more{display:none}
+.backdrop{position:fixed;inset:0;top:var(--top-h,48px);background:#0006;z-index:15}
+
 /* panoramica */
 #ov .map{cursor:grab}#ov .map rect{stroke-width:2;fill:var(--panel)}#ov .map text{fill:var(--ink);pointer-events:none}
 #ov .map.sel rect{stroke:var(--accent)!important;stroke-width:4}
 #ov .link{fill:none;stroke:var(--cross);opacity:.8;stroke-linecap:round}#ov .link:hover{opacity:1}
 #ov .lbl text{fill:var(--cross);font-size:12px;font-weight:700;pointer-events:none}#ov .lbl rect{fill:var(--pill);stroke:var(--cross)}
 .empty{color:var(--muted);text-align:center;padding:30px 16px}
-@media (max-width:900px){#app[data-left=open]{grid-template-columns:0 1fr 0}#left{position:fixed;left:0;top:48px;bottom:0;width:min(88vw,320px);z-index:20;box-shadow:var(--shadow)}
- #right{position:fixed;right:0;top:48px;bottom:0;width:min(92vw,380px);z-index:20;box-shadow:var(--shadow)}#app[data-right=open]{grid-template-columns:0 1fr 0}
- #mini{display:none}.ptitle{width:110px}#btnExport{display:none}}
-@media print{#top,#left,#right,.floating,.hint{display:none!important}#app{position:static}#stage{position:static}}
+@media (max-width:900px){
+  #app[data-left=open]{grid-template-columns:0 1fr 0}
+  #app[data-right=open]{grid-template-columns:0 1fr 0}
+  #left{position:fixed;left:0;top:var(--top-h,48px);bottom:0;width:min(88vw,340px);z-index:20;box-shadow:var(--shadow);padding-bottom:env(safe-area-inset-bottom)}
+  #right{position:fixed;right:0;top:var(--top-h,48px);bottom:0;width:min(94vw,400px);z-index:20;box-shadow:var(--shadow);padding-bottom:env(safe-area-inset-bottom)}
+  #mini{display:none}
+  .ptitle{width:clamp(80px,22vw,160px)}
+  .maprow .more,.folderrow .more{opacity:.78}
+}
+@media print{#top,#left,#right,#backdrop,.floating,.hint{display:none!important}#app{position:static}#stage{position:static}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
 #legend{left:12px;bottom:62px;display:flex;flex-wrap:wrap;gap:4px 14px;padding:7px 12px;max-width:min(520px,60%)}
 #legend .lg{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 #legend .lg i{width:14px;height:14px;border-radius:4px;border:1.5px solid;display:inline-block}
 
-@media (max-width:640px){.ptitle{display:none}#top{gap:6px;padding:0 6px}.seg button{padding:5px 7px;font-size:13px}.btn{padding:6px 8px}#btnOpen,#btnSave{font-size:13px}#toolbox{top:8px;left:8px}.tb{width:34px;height:34px}#hint{max-width:94%;white-space:normal;text-align:center}}
+@media (max-width:760px){
+  #app{grid-template-rows:auto 1fr}
+  #top{flex-wrap:wrap;gap:6px;padding:6px 8px;padding-top:max(6px,env(safe-area-inset-top))}
+  .ptitle{flex:1;min-width:70px;width:auto;font-size:14px;padding:4px 6px}
+  #wsChip small,#gdChip small{display:none}
+  .chip{padding:3px 8px;font-size:12px;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .grow{display:none}
+  #views{order:10;flex:1 0 100%;display:flex;overflow-x:auto;scrollbar-width:none;justify-content:space-between}
+  #views::-webkit-scrollbar{display:none}
+  #views button{flex:1 0 auto;padding:6px 8px;font-size:12.5px;white-space:nowrap}
+  #btnExport,#btnHelp,#btnTheme{display:none}
+  .top-more{display:inline-grid}
+  #btnOpen,#btnSave{padding:6px 9px;font-size:13px}
+  #toolbox{top:8px;left:8px;padding:4px}
+  .tb{width:35px;height:35px}
+  #zoombox{left:8px;bottom:max(8px,env(safe-area-inset-bottom))}
+  #zoombox button{width:34px;height:34px}
+  #legend{left:8px;bottom:calc(max(8px,env(safe-area-inset-bottom)) + 48px);max-width:calc(100vw - 16px);padding:5px 9px}
+  #hint{max-width:94%;white-space:normal;text-align:center;bottom:calc(max(8px,env(safe-area-inset-bottom)) + 48px)}
+  .study .wrap{padding:16px 12px max(80px,env(safe-area-inset-bottom))}
+  .study .bar select{width:100%!important;max-width:100%}
+  .sum-card{padding:14px 14px}
+}
+@media (max-width:460px){
+  .ptitle{display:none}
+  #top .grp{gap:4px}
+  #btnUndo,#btnRedo{width:32px;height:32px}
+  #left,#right{width:min(85vw,340px)}
+}
+@media (hover:none){
+  .tb[data-tip]:hover::after{display:none}
+  .maprow .more,.folderrow .more{opacity:.82}
+}
 
 /* icone SVG */
 .ic{display:block;flex:none}

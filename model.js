@@ -18,7 +18,7 @@
   /* ── progetto ── */
   MS.newProject = (title) => ({ format: MS.FORMAT, version: 1, title: title || "Nuovo progetto", maps: [], crossLinks: [], dismissed: [] });
   MS.newMap = (title, folder) => {
-    const m = { id: MS.uid("m"), title: title || "Nuova mappa", folder: folder ? String(folder).trim() : "", question: "", root: null, nodes: [], links: [] };
+    const m = { id: MS.uid("m"), title: title || "Nuova mappa", folder: folder ? String(folder).trim() : "", question: "", summary: "", root: null, nodes: [], links: [] };
     const n = MS.newNode(m, "Concetto centrale", 0, 0);
     m.root = n.id;
     return m;
@@ -42,7 +42,7 @@
     const links = (spec.links || []).filter((l) => seen.has(String(l.from)) && seen.has(String(l.to)))
       .map((l) => ({ id: MS.uid("l"), from: String(l.from), to: String(l.to), label: String(l.label || "").trim() }));
     const root = spec.root != null && seen.has(String(spec.root)) ? String(spec.root) : nodes[0] && nodes[0].id;
-    const m = { id: MS.uid("m"), title: spec.title || "Mappa " + ((idx || 0) + 1), folder: spec.folder ? String(spec.folder).trim() : "", question: spec.focus_question || spec.question || "", root, nodes, links, orient: spec.orient || "v" };
+    const m = { id: MS.uid("m"), title: spec.title || "Mappa " + ((idx || 0) + 1), folder: spec.folder ? String(spec.folder).trim() : "", question: spec.focus_question || spec.question || "", summary: String(spec.summary || ""), root, nodes, links, orient: spec.orient || "v" };
     MS.layoutMap(m);
     return m;
   };
@@ -327,6 +327,7 @@
       const tree = MS.tree(m), by = MS.byId(m);
       out.push("## " + m.title, "");
       if (m.question) out.push("> " + m.question, "");
+      if (String(m.summary || "").trim()) out.push(String(m.summary).trim(), "");
       const walk = (id, depth, via) => {
         const n = by[id];
         out.push("  ".repeat(depth) + "- " + (via ? "*" + via + "* → " : "") + "**" + n.label + "**");
@@ -347,6 +348,26 @@
       });
     }
     return out.join("\n") + "\n";
+  };
+
+  /* sintesi automatica in Markdown se la mappa non ha ancora un riassunto scritto */
+  MS.autoSummary = (m) => {
+    if (!m || !m.nodes.length) return "";
+    const tree = MS.tree(m), by = MS.byId(m), out = [];
+    const walk = (id, depth, via) => {
+      const n = by[id]; if (!n) return;
+      const head = (via ? "*" + via + "* → " : "") + "[[" + n.label + "]]";
+      const det = String(n.detail || "").trim().replace(/\s+/g, " ");
+      out.push("  ".repeat(Math.min(depth, 3)) + "- **" + head + "**" + (det ? ": " + det : ""));
+      (tree.children[id] || []).forEach((c) => { const l = m.links.find((x) => x.from === id && x.to === c); walk(c, depth + 1, l && l.label); });
+    };
+    tree.order.filter((id) => !tree.parent[id]).forEach((r) => walk(r, 0, ""));
+    const cross = m.links.filter((l) => !tree.treeLink.has(l.id));
+    if (cross.length) {
+      out.push("", "### Collegamenti trasversali");
+      cross.forEach((l) => out.push("- " + MS.sentence(m, l)));
+    }
+    return out.join("\n");
   };
 
   /* serializzazione: niente campi transitori (_*) */

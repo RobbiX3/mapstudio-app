@@ -17,7 +17,7 @@
 
   /* ── colori ── */
   const PAL = [["#fde1e1", "#d96b6b"], ["#fdeecb", "#c4912a"], ["#d9f0e1", "#3f9a66"], ["#d8e8fa", "#3f84c9"], ["#e8defa", "#7f5cc4"], ["#fadfee", "#c24c8a"],
-    ["#d9f1f1", "#35959b"], ["#ece7d6", "#8f845a"], ["#dfe6fb", "#5a72c0"], ["#f3e2d4", "#ad7448"]];
+  ["#d9f1f1", "#35959b"], ["#ece7d6", "#8f845a"], ["#dfe6fb", "#5a72c0"], ["#f3e2d4", "#ad7448"]];
   const NEUTRAL = ["#f1ede4", "#a39a88"];
   const ROOTC = ["#4b3b7a", "#2f2456"];
 
@@ -25,7 +25,7 @@
   const S = {
     p: null, mapId: null, view: "map", sel: new Set(), selEdge: null, selMap: null,
     tool: "select", labels: true, snap: false, focus: false, branch: false,
-    undo: [], redo: [], last: "", dirty: false, file: null, studyMap: "all", cloze: {}, editDetail: false,
+    undo: [], redo: [], last: "", dirty: false, file: null, studyMap: "all", summaryMap: null, cloze: {}, editDetail: false, editSummary: false, sumEditor: null,
     tree: null, hidden: new Set(), hover: null, space: false, q: "", openFolders: new Set(), folders: [],
   };
   const R = { nodes: {}, edges: {} };
@@ -102,7 +102,8 @@
     return x0 > x1 ? { x0: -100, y0: -60, x1: 100, y1: 60 } : { x0, y0, x1, y1 };
   }
   function fitTarget(only) {
-    const b = bounds(curMap(), only), pad = 70, left = 70;                        // spazio per la barra strumenti
+    const small = sw() < 640;
+    const b = bounds(curMap(), only), pad = small ? 30 : 70, left = small ? 50 : 70; // spazio per la barra strumenti
     const k = clamp(Math.min((sw() - pad - left) / (b.x1 - b.x0), (sh() - pad * 1.6) / (b.y1 - b.y0)), 0.12, 1.15);
     return { k, x: left + (sw() - left - pad / 2 - (b.x1 - b.x0) * k) / 2 - b.x0 * k + pad / 4, y: (sh() - (b.y1 - b.y0) * k) / 2 - b.y0 * k };
   }
@@ -245,7 +246,17 @@
     S.selEdge = null; paintSel(); refreshPanels(); if (S.sel.size) openRight();
   }
   function clearSel() { S.sel = new Set(); S.selEdge = null; paintSel(); refreshPanels(); }
-  function openRight() { if (app.dataset.right !== "open") { app.dataset.right = "open"; setTimeout(onResize, 20); } }
+  function syncChrome() {
+    const top = $("#top");
+    if (top) document.documentElement.style.setProperty("--top-h", top.offsetHeight + "px");
+    const bd = $("#backdrop");
+    if (bd) bd.hidden = !(innerWidth < 900 && (app.dataset.left === "open" || app.dataset.right === "open"));
+  }
+  function openRight() {
+    if (innerWidth < 900 && app.dataset.left === "open") app.dataset.left = "closed";
+    if (app.dataset.right !== "open") { app.dataset.right = "open"; syncChrome(); setTimeout(onResize, 20); }
+    else syncChrome();
+  }
 
   function drawOver() {
     gOver.textContent = "";
@@ -535,13 +546,22 @@
     renderLeft();
   }
   const showEl = (e, on) => { if (on) e.removeAttribute("hidden"); else e.setAttribute("hidden", ""); };
-  const VIEWS = [["map", "Mappa"], ["overview", "Panoramica"], ["frasi", "Frasi"], ["ripasso", "Ripasso"]];
+  const VIEWS = [["map", "Mappa"], ["overview", "Panoramica"], ["frasi", "Frasi"], ["ripasso", "Ripasso"], ["riassunto", "Riassunto"]];
+  function openSummary(mapId) {
+    if (mapId) S.summaryMap = mapId;
+    else if (!S.summaryMap) S.summaryMap = S.mapId;
+    S.editSummary = false; S.sumEditor = null;
+    setView("riassunto");
+  }
   function setView(v, silent) {
+    if (S.view === "riassunto" && v !== "riassunto" && S.sumEditor) { S.sumEditor.flush(); S.sumEditor = null; S.editSummary = false; }
     S.view = v; app.dataset.view = v; closeInline(true);
-    showEl($("#svg"), v === "map"); showEl($("#ov"), v === "overview"); $("#legend").hidden = v !== "map" || !$("#legend").children.length; $("#study").hidden = !(v === "frasi" || v === "ripasso");
+    if (v === "riassunto" && (!S.summaryMap || (S.summaryMap !== "all" && !S.p.maps.some((m) => m.id === S.summaryMap)))) S.summaryMap = S.mapId || (S.p.maps[0] && S.p.maps[0].id) || "all";
+    if (innerWidth < 900 && v !== "map") { app.dataset.left = "closed"; app.dataset.right = "closed"; }
+    showEl($("#svg"), v === "map"); showEl($("#ov"), v === "overview"); $("#legend").hidden = v !== "map" || !$("#legend").children.length; $("#study").hidden = !(v === "frasi" || v === "ripasso" || v === "riassunto");
     $("#toolbox").hidden = v !== "map"; $("#zoombox").hidden = v !== "map"; $("#mini").hidden = v !== "map";
-    renderViews();
-    if (v === "overview") renderOverview(); else if (v === "frasi" || v === "ripasso") renderStudy(); else { build(); applyCam(); }
+    renderViews(); syncChrome();
+    if (v === "overview") renderOverview(); else if (v === "frasi" || v === "ripasso" || v === "riassunto") renderStudy(); else { build(); applyCam(); }
     if (!silent) refreshPanels();
   }
   function renderViews() {
@@ -607,7 +627,7 @@
     const more = H("button", "more", MS.icon("more", 18)); more.title = "Opzioni mappa"; more.setAttribute("aria-haspopup", "menu");
     more.onclick = (e) => {
       e.stopPropagation(); const r = more.getBoundingClientRect();
-      showMenu([["Rinomina", () => renameMap(m.id)], ["Sposta nella cartella…", () => moveMapToFolder(m.id)], ["Duplica", () => dupMap(m.id)], i > 0 ? ["Sposta su", () => moveMap(i, -1)] : null, i < S.p.maps.length - 1 ? ["Sposta giù", () => moveMap(i, 1)] : null, null, ["Elimina la mappa", () => delMap(m.id)]], r.left, r.bottom + 4);
+      showMenu([["Leggi riassunto", () => openSummary(m.id)], ["Rinomina", () => renameMap(m.id)], ["Sposta nella cartella…", () => moveMapToFolder(m.id)], ["Duplica", () => dupMap(m.id)], i > 0 ? ["Sposta su", () => moveMap(i, -1)] : null, i < S.p.maps.length - 1 ? ["Sposta giù", () => moveMap(i, 1)] : null, null, ["Elimina la mappa", () => delMap(m.id)]], r.left, r.bottom + 4);
     };
     row.append(more);
     return row;
@@ -663,8 +683,10 @@
   function renderSearch(box) {
     box.textContent = ""; const q = S.q.trim().toLowerCase(); if (q.length < 2) return;
     let n = 0;
-    S.p.maps.forEach((m) => m.nodes.forEach((nd) => { if (n >= 25) return; const inL = nd.label.toLowerCase().includes(q), inD = String(nd.detail).toLowerCase().includes(q); if (!inL && !inD) return; n++;
-      const h = H("div", "hit", "<b>" + esc(nd.label) + "</b><small>" + esc(m.title) + (inD && !inL ? " · nei dettagli" : "") + "</small>"); h.onclick = () => goto(m.id, nd.id); box.append(h); }));
+    S.p.maps.forEach((m) => m.nodes.forEach((nd) => {
+      if (n >= 25) return; const inL = nd.label.toLowerCase().includes(q), inD = String(nd.detail).toLowerCase().includes(q); if (!inL && !inD) return; n++;
+      const h = H("div", "hit", "<b>" + esc(nd.label) + "</b><small>" + esc(m.title) + (inD && !inL ? " · nei dettagli" : "") + "</small>"); h.onclick = () => goto(m.id, nd.id); box.append(h);
+    }));
     if (!n) box.append(H("div", "kv", "Nessun risultato."));
   }
   function renameMap(id) { const m = S.p.maps.find((x) => x.id === id); const v = prompt("Titolo della mappa", m.title); if (v && v.trim()) { m.title = v.trim(); commit(); renderAll(); } }
@@ -721,7 +743,7 @@
     if (S.editDetail && S.dte && S.dteHost && R_.contains(S.dteHost) && S.view === "map" && S.sel.size === 1 && S.dteFor === [...S.sel][0] && !S.selEdge) return;     // sto scrivendo: non toccare
     if (active && R_.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && !active.dataset.sync) return;         // non interrompere chi sta scrivendo
     R_.textContent = "";
-    const head = (title, sub) => { const h = H("div", "sec"); h.style.display = "flex"; h.style.gap = "8px"; h.innerHTML = "<div style='flex:1;min-width:0'><div style='font-weight:650;font-size:15px;line-height:1.3'>" + esc(title) + "</div>" + (sub ? "<div class='kv'>" + sub + "</div>" : "") + "</div>"; const x = H("button", "ib", MS.icon("close", 18)); x.title = "Chiudi il pannello"; x.setAttribute("aria-label", "Chiudi il pannello"); x.onclick = () => (app.dataset.right = "closed", setTimeout(onResize, 20)); h.append(x); R_.append(h); };
+    const head = (title, sub) => { const h = H("div", "sec"); h.style.display = "flex"; h.style.gap = "8px"; h.innerHTML = "<div style='flex:1;min-width:0'><div style='font-weight:650;font-size:15px;line-height:1.3'>" + esc(title) + "</div>" + (sub ? "<div class='kv'>" + sub + "</div>" : "") + "</div>"; const x = H("button", "ib", MS.icon("close", 18)); x.title = "Chiudi il pannello"; x.setAttribute("aria-label", "Chiudi il pannello"); x.onclick = () => { app.dataset.right = "closed"; syncChrome(); setTimeout(onResize, 20); }; h.append(x); R_.append(h); };
     if (S.view === "overview") return renderRightOverview(R_, head);
     const m = curMap(); if (!m) return;
     if (S.view !== "map") { head(m.title, "Passa alla vista Mappa per modificare"); return; }
@@ -765,6 +787,13 @@
     head(m.title, m.nodes.length + " concetti · " + m.links.length + " frasi");
     const s = H("div", "sec"); s.append(H("label", "f", "Titolo")); const t = H("input"); t.type = "text"; t.value = m.title; t.onchange = () => { m.title = t.value.trim() || m.title; commit(); renderLeft(); }; s.append(t);
     s.append(H("label", "f", "Domanda guida")); const q = H("textarea"); q.rows = 2; q.value = m.question; q.placeholder = "Che cosa deve spiegare questa mappa?"; q.onchange = () => { m.question = q.value.trim(); commit(); }; s.append(q); R_.append(s);
+    const sumSec = H("div", "sec");
+    const sumHd = H("h4", "", "Riassunto della mappa");
+    const sumBtn = H("button", "btn sm primary", "Apri riassunto"); sumBtn.style.marginLeft = "auto"; sumBtn.onclick = () => openSummary(m.id);
+    sumHd.append(sumBtn); sumSec.append(sumHd);
+    const hasSum = String(m.summary || "").trim().length > 0;
+    sumSec.append(H("div", "kv", hasSum ? esc(String(m.summary).replace(/[#*_`>\[\]]/g, "").slice(0, 140)) + (String(m.summary).length > 140 ? "…" : "") : "Riassunto generato automaticamente dai concetti (puoi anche scriverne uno tuo nella sezione Riassunto)."));
+    R_.append(sumSec);
     const l = H("div", "sec"); l.append(H("h4", "", "Controlli"));
     MS.lint(m).forEach(([lv, msg]) => l.append(H("div", "lint " + lv, "<span class='ic'>" + MS.icon(lv === "OK" ? "check" : lv === "INFO" ? "info" : "alert", 16) + "</span><span>" + esc(msg) + "</span>"))); R_.append(l);
     const g = H("div", "sec"); g.append(H("h4", "", "Gruppi e colori")); const mgs = mapGroups(m); if (!mgs.length) g.append(H("div", "kv", "Nessun gruppo: assegnane uno ai concetti per colorarli."));
@@ -772,8 +801,10 @@
     const x = H("div", "sec"); x.append(H("h4", "", "Collegamenti con altre mappe"));
     const mine = S.p.crossLinks.filter((c) => c.a.m === m.id || c.b.m === m.id);
     if (!mine.length) x.append(H("div", "kv", "Nessuno: accetta i suggerimenti a sinistra o crea un collegamento da un concetto."));
-    mine.slice(0, 12).forEach((c) => { const here = c.a.m === m.id ? c.a : c.b, there = c.a.m === m.id ? c.b : c.a; const tm = S.p.maps.find((z) => z.id === there.m), tn = tm && nodeById(tm, there.n), hn = nodeById(m, here.n); if (!tn || !hn) return;
-      const r = H("div", "xlink", "<span class='tag " + c.kind + "'>" + MS.KIND[c.kind] + "</span><span><b>" + esc(hn.label) + "</b> " + MS.icon("arrow", 14, "inl") + " " + esc(tn.label) + "<br><small style='color:var(--muted)'>" + esc(tm.title) + "</small></span><span class='go'>" + MS.icon("external", 16) + "</span>"); r.onclick = () => goto(tm.id, tn.id); x.append(r); });
+    mine.slice(0, 12).forEach((c) => {
+      const here = c.a.m === m.id ? c.a : c.b, there = c.a.m === m.id ? c.b : c.a; const tm = S.p.maps.find((z) => z.id === there.m), tn = tm && nodeById(tm, there.n), hn = nodeById(m, here.n); if (!tn || !hn) return;
+      const r = H("div", "xlink", "<span class='tag " + c.kind + "'>" + MS.KIND[c.kind] + "</span><span><b>" + esc(hn.label) + "</b> " + MS.icon("arrow", 14, "inl") + " " + esc(tn.label) + "<br><small style='color:var(--muted)'>" + esc(tm.title) + "</small></span><span class='go'>" + MS.icon("external", 16) + "</span>"); r.onclick = () => goto(tm.id, tn.id); x.append(r);
+    });
     R_.append(x);
     const h = H("div", "sec"); h.append(H("div", "kv", "Clic su un concetto per leggerne i dettagli. Doppio clic sullo sfondo per crearne uno. Tasto destro per altre azioni.")); R_.append(h);
   }
@@ -791,9 +822,11 @@
     if (S.editDetail) {
       const host = H("div"); d.append(host);
       S.dteHost = host; S.dteFor = n.id;
-      S.dte = MS.detailEditor(host, { value: n.detail, labels: allLabels, onJump: wikiJump, autofocus: true,
+      S.dte = MS.detailEditor(host, {
+        value: n.detail, labels: allLabels, onJump: wikiJump, autofocus: true,
         onChange: (v) => { if (v !== n.detail) { n.detail = v; build(); paintSel(); commit(); } },
-        onDone: () => { S.editDetail = false; S.dte = null; const ae = document.activeElement; if (ae && ae !== document.body) ae.blur(); renderRight(); } });
+        onDone: () => { S.editDetail = false; S.dte = null; const ae = document.activeElement; if (ae && ae !== document.body) ae.blur(); renderRight(); }
+      });
     } else {
       const body = H("div", "detail", hasDet ? MS.md(n.detail) : "<span style='color:var(--muted)'>Nessun dettaglio. Usa “Scrivi” per aggiungere spiegazioni, esempi, definizioni.</span>");
       body.querySelectorAll("a.wl").forEach((a) => (a.onclick = () => wikiJump(a.dataset.wl))); d.append(body);
@@ -825,6 +858,7 @@
     closeInline(true);
     if (S.dte) S.dte.flush();
     if (dlgEd) dlgEd.flush();
+    if (S.sumEditor) S.sumEditor.flush();
   }
   function openDetailDialog(nodeId) {
     const m = curMap(), n = nodeById(m, nodeId); if (!n) return; if (S.dte) { S.dte.flush(); S.dte = null; S.editDetail = false; }
@@ -835,8 +869,10 @@
     let ed;
     const close = () => { ed && ed.flush(); dlgEd = null; dlg.hidden = true; dlg.textContent = ""; renderRight(); };
     x.onclick = close; dlg.onmousedown = (e) => { if (e.target === dlg) close(); };
-    ed = MS.detailEditor(host, { value: n.detail, split: true, labels: allLabels, onJump: wikiJump, autofocus: true,
-      onChange: (v) => { if (v !== n.detail) { n.detail = v; build(); paintSel(); commit(); } }, onDone: close });
+    ed = MS.detailEditor(host, {
+      value: n.detail, split: true, labels: allLabels, onJump: wikiJump, autofocus: true,
+      onChange: (v) => { if (v !== n.detail) { n.detail = v; build(); paintSel(); commit(); } }, onDone: close
+    });
     dlgEd = ed;
   }
   function wikiJump(label) {
@@ -864,14 +900,18 @@
     const pairs = {}; S.p.crossLinks.forEach((x) => { const k = [x.a.m, x.b.m].sort().join("|"); (pairs[k] = pairs[k] || { n: 0, items: [] }).n++; pairs[k].items.push(x); });
     const pend = {}; MS.suggest(S.p).forEach((s) => { const k = [s.a.m, s.b.m].sort().join("|"); pend[k] = (pend[k] || 0) + 1; });
     const gl = el("g", {}, g), gm = el("g", {}, g);
-    const drawEdges = () => { gl.textContent = ""; [...new Set([...Object.keys(pairs), ...Object.keys(pend)])].forEach((k) => { const [ia, ib] = k.split("|"); const A = maps.find((m) => m.id === ia), B = maps.find((m) => m.id === ib); if (!A || !B) return;
-      const n = pairs[k] ? pairs[k].n : 0; const dx = B.ov.x - A.ov.x, dy = B.ov.y - A.ov.y, d = Math.hypot(dx, dy) || 1; const sx = (Math.abs(dx) / (W / 2 + 8)) > (Math.abs(dy) / (Hh / 2 + 8));
-      const bd = (M, tx, ty) => { const ddx = tx - M.ov.x, ddy = ty - M.ov.y; const s = Math.min(ddx ? (W / 2 + 6) / Math.abs(ddx) : 1e9, ddy ? (Hh / 2 + 6) / Math.abs(ddy) : 1e9); return { x: M.ov.x + ddx * s, y: M.ov.y + ddy * s }; }; void sx;
-      const p0 = bd(A, B.ov.x, B.ov.y), p1 = bd(B, A.ov.x, A.ov.y); const mx = (p0.x + p1.x) / 2 - dy / d * 24, my = (p0.y + p1.y) / 2 + dx / d * 24;
-      const path = el("path", { class: "link", d: `M${p0.x},${p0.y} Q${mx},${my} ${p1.x},${p1.y}`, "stroke-width": n ? 2 + Math.min(n, 8) * 1.4 : 2, "stroke-dasharray": n ? "" : "6 6", opacity: n ? "" : ".45" }, gl);
-      path.style.cursor = "pointer"; path.onclick = () => { S.ovSel = { edge: k }; S.selMap = null; renderRight(); openRight(); };
-      const lx = (p0.x + 2 * mx + p1.x) / 4, ly = (p0.y + 2 * my + p1.y) / 4; const txt = n ? String(n) : "?" ; const lg = el("g", { class: "lbl" }, gl); el("rect", { x: lx - 14, y: ly - 11, width: 28, height: 22, rx: 11 }, lg); const tx = el("text", { x: lx, y: ly + 4, "text-anchor": "middle" }, lg); tx.textContent = txt;
-      if (!n && pend[k]) lg.append(Object.assign(el("title"), { textContent: pend[k] + " collegamenti suggeriti da confermare" })); }); };
+    const drawEdges = () => {
+      gl.textContent = "";[...new Set([...Object.keys(pairs), ...Object.keys(pend)])].forEach((k) => {
+        const [ia, ib] = k.split("|"); const A = maps.find((m) => m.id === ia), B = maps.find((m) => m.id === ib); if (!A || !B) return;
+        const n = pairs[k] ? pairs[k].n : 0; const dx = B.ov.x - A.ov.x, dy = B.ov.y - A.ov.y, d = Math.hypot(dx, dy) || 1; const sx = (Math.abs(dx) / (W / 2 + 8)) > (Math.abs(dy) / (Hh / 2 + 8));
+        const bd = (M, tx, ty) => { const ddx = tx - M.ov.x, ddy = ty - M.ov.y; const s = Math.min(ddx ? (W / 2 + 6) / Math.abs(ddx) : 1e9, ddy ? (Hh / 2 + 6) / Math.abs(ddy) : 1e9); return { x: M.ov.x + ddx * s, y: M.ov.y + ddy * s }; }; void sx;
+        const p0 = bd(A, B.ov.x, B.ov.y), p1 = bd(B, A.ov.x, A.ov.y); const mx = (p0.x + p1.x) / 2 - dy / d * 24, my = (p0.y + p1.y) / 2 + dx / d * 24;
+        const path = el("path", { class: "link", d: `M${p0.x},${p0.y} Q${mx},${my} ${p1.x},${p1.y}`, "stroke-width": n ? 2 + Math.min(n, 8) * 1.4 : 2, "stroke-dasharray": n ? "" : "6 6", opacity: n ? "" : ".45" }, gl);
+        path.style.cursor = "pointer"; path.onclick = () => { S.ovSel = { edge: k }; S.selMap = null; renderRight(); openRight(); };
+        const lx = (p0.x + 2 * mx + p1.x) / 4, ly = (p0.y + 2 * my + p1.y) / 4; const txt = n ? String(n) : "?"; const lg = el("g", { class: "lbl" }, gl); el("rect", { x: lx - 14, y: ly - 11, width: 28, height: 22, rx: 11 }, lg); const tx = el("text", { x: lx, y: ly + 4, "text-anchor": "middle" }, lg); tx.textContent = txt;
+        if (!n && pend[k]) lg.append(Object.assign(el("title"), { textContent: pend[k] + " collegamenti suggeriti da confermare" }));
+      });
+    };
     const nodes = {};
     maps.forEach((m, i) => {
       const gg = el("g", { class: "map" + (S.selMap === m.id ? " sel" : ""), "data-id": m.id, transform: `translate(${m.ov.x - W / 2},${m.ov.y - Hh / 2})` }, gm); nodes[m.id] = gg;
@@ -920,9 +960,74 @@
     s.append(H("p", "kv", "Seleziona una mappa o una linea per i dettagli.")); R_.append(s);
   }
 
-  /* ── frasi e ripasso ── */
+  /* ── frasi, ripasso e riassunto ── */
   function renderStudy() {
-    const box = $("#study"); box.textContent = ""; const w = H("div", "wrap"); const quiz = S.view === "ripasso";
+    const box = $("#study"); box.textContent = ""; const w = H("div", "wrap");
+    if (S.view === "riassunto") {
+      if (S.sumEditor) { S.sumEditor.flush(); S.sumEditor = null; }
+      const curId = S.summaryMap || S.mapId || (S.p.maps[0] && S.p.maps[0].id) || "all";
+      w.append(H("h2", "", "Riassunto delle mappe"), H("p", "sub", "Leggi o modifica il riassunto completo di ogni singola mappa: perfetto per ripassare anche da telefono."));
+      const bar = H("div", "bar");
+      const sel = H("select"); sel.setAttribute("aria-label", "Scegli la mappa da riassumere");
+      sel.append(Object.assign(document.createElement("option"), { value: "all", textContent: "Tutte le mappe (" + S.p.maps.length + ")" }));
+      S.p.maps.forEach((m) => sel.append(Object.assign(document.createElement("option"), { value: m.id, textContent: (m.folder ? m.folder + " · " : "") + m.title })));
+      sel.value = curId;
+      sel.onchange = () => { S.summaryMap = sel.value; S.editSummary = false; renderStudy(); };
+      bar.append(sel);
+      const isSingle = curId !== "all";
+      const idx = isSingle ? S.p.maps.findIndex((m) => m.id === curId) : -1;
+      if (isSingle && idx >= 0) {
+        const navGrp = H("div", "grp"); navGrp.style.flexWrap = "wrap";
+        const prev = H("button", "btn sm", "← Precedente"); prev.disabled = idx <= 0; prev.onclick = () => { S.summaryMap = S.p.maps[idx - 1].id; S.editSummary = false; renderStudy(); };
+        const goMap = H("button", "btn sm", "Apri mappa"); goMap.onclick = () => goto(S.p.maps[idx].id);
+        const next = H("button", "btn sm", "Successiva →"); next.disabled = idx >= S.p.maps.length - 1; next.onclick = () => { S.summaryMap = S.p.maps[idx + 1].id; S.editSummary = false; renderStudy(); };
+        navGrp.append(prev, goMap, next); bar.append(navGrp);
+      }
+      w.append(bar);
+
+      const maps = isSingle ? S.p.maps.filter((m) => m.id === curId) : S.p.maps;
+      maps.forEach((m) => {
+        const card = H("article", "sum-card");
+        const head = H("div", "sum-head");
+        const meta = H("div", "sum-meta");
+        if (m.folder) meta.append(H("span", "tag", esc(m.folder)));
+        meta.append(H("h3", "", esc(m.title)));
+        if (m.question) meta.append(H("p", "sum-q", esc(m.question)));
+        head.append(meta);
+        const acts = H("div", "grp"); acts.style.flexWrap = "wrap";
+        if (!isSingle) {
+          const only = H("button", "btn sm", "Apri solo questa"); only.onclick = () => { S.summaryMap = m.id; S.editSummary = false; renderStudy(); };
+          const gm = H("button", "btn sm", "Mappa"); gm.onclick = () => goto(m.id);
+          acts.append(only, gm);
+        } else if (!S.editSummary) {
+          const edBtn = H("button", "btn sm primary", String(m.summary || "").trim() ? "Modifica riassunto" : "Scrivi / personalizza");
+          edBtn.onclick = () => { if (!String(m.summary || "").trim()) m.summary = MS.autoSummary(m); S.editSummary = true; renderStudy(); };
+          acts.append(edBtn);
+        }
+        head.append(acts);
+        card.append(head);
+
+        if (isSingle && S.editSummary) {
+          const host = H("div", "sum-edit");
+          card.append(host);
+          S.sumEditor = MS.detailEditor(host, {
+            value: m.summary || "", labels: allLabels, onJump: wikiJump, autofocus: true,
+            onChange: (v) => { if (v !== m.summary) { m.summary = v; commit(); } },
+            onDone: () => { S.editSummary = false; S.sumEditor = null; renderStudy(); }
+          });
+        } else {
+          const custom = String(m.summary || "").trim();
+          if (!custom) card.append(H("div", "sum-badge", "Sintesi automatica dai concetti e dai dettagli della mappa"));
+          const body = H("div", "detail sum-body", MS.md(custom || MS.autoSummary(m) || "*Nessun contenuto presente.*"));
+          body.querySelectorAll("a.wl").forEach((a) => (a.onclick = () => wikiJump(a.dataset.wl)));
+          card.append(body);
+        }
+        w.append(card);
+      });
+      box.append(w);
+      return;
+    }
+    const quiz = S.view === "ripasso";
     w.append(H("h2", "", quiz ? "Ripasso" : "Frasi"), H("p", "sub", quiz ? "Ogni riga è una frase della mappa con la fine nascosta: pensa alla risposta, poi clicca per controllare." : "Tutti i collegamenti come frasi complete, mappa per mappa."));
     const bar = H("div", "bar"); const sel = H("select"); sel.style.width = "auto"; sel.append(Object.assign(document.createElement("option"), { value: "all", textContent: "Tutte le mappe" })); S.p.maps.forEach((m) => sel.append(Object.assign(document.createElement("option"), { value: m.id, textContent: m.title }))); sel.value = S.studyMap; sel.onchange = () => { S.studyMap = sel.value; renderStudy(); }; bar.append(sel);
     const maps = S.studyMap === "all" ? S.p.maps : S.p.maps.filter((m) => m.id === S.studyMap);
@@ -936,8 +1041,10 @@
       upd();
     } else {
       w.append(bar);
-      maps.forEach((m) => { const by = MS.byId(m); w.append(H("h3", "", esc(m.title))); const parents = []; m.links.forEach((l) => !parents.includes(l.from) && parents.push(l.from));
-        parents.forEach((pid) => { m.links.filter((l) => l.from === pid).forEach((l) => { const a = by[l.from], b = by[l.to]; if (!a || !b) return; const r = H("div", "st", "<b>" + esc(a.label) + "</b> <i>" + (l.label ? esc(l.label) : MS.icon("arrow", 13, "arr")) + "</i> <b>" + esc(b.label) + "</b>"); r.style.cursor = "pointer"; r.title = "Apri nella mappa"; r.onclick = () => goto(m.id, b.id); w.append(r); }); }); });
+      maps.forEach((m) => {
+        const by = MS.byId(m); w.append(H("h3", "", esc(m.title))); const parents = []; m.links.forEach((l) => !parents.includes(l.from) && parents.push(l.from));
+        parents.forEach((pid) => { m.links.filter((l) => l.from === pid).forEach((l) => { const a = by[l.from], b = by[l.to]; if (!a || !b) return; const r = H("div", "st", "<b>" + esc(a.label) + "</b> <i>" + (l.label ? esc(l.label) : MS.icon("arrow", 13, "arr")) + "</i> <b>" + esc(b.label) + "</b>"); r.style.cursor = "pointer"; r.title = "Apri nella mappa"; r.onclick = () => goto(m.id, b.id); w.append(r); }); });
+      });
     }
     void total; void seen; box.append(w);
   }
@@ -1213,7 +1320,7 @@
   function loadProject(p) {
     if (MS.ws.active) MS.ws.close();                       // aprire un altro progetto scollega la cartella di lavoro
     if (MS.gd && MS.gd.active) MS.gd.detach(true);
-    S.p = p; S.mapId = p.maps[0] && p.maps[0].id; S.sel = new Set(); S.selEdge = null; S.undo = []; S.redo = []; S.file = null; S.last = snap(); S.q = ""; S.folders = []; S.openFolders.clear(); Object.keys(cams).forEach((k) => delete cams[k]);
+    S.p = p; S.mapId = p.maps[0] && p.maps[0].id; S.summaryMap = S.mapId; S.editSummary = false; S.sumEditor = null; S.sel = new Set(); S.selEdge = null; S.undo = []; S.redo = []; S.file = null; S.last = snap(); S.q = ""; S.folders = []; S.openFolders.clear(); Object.keys(cams).forEach((k) => delete cams[k]);
     $("#projTitle").value = p.title; setDirty(false); setView("map", true); renderAll(); fit(false, null, true); autosave();
   }
   function svgString(m, labels) {
@@ -1223,12 +1330,16 @@
     vis.forEach((n) => { x0 = Math.min(x0, n.x - n._w / 2); x1 = Math.max(x1, n.x + n._w / 2); y0 = Math.min(y0, n.y - n._h / 2); y1 = Math.max(y1, n.y + n._h / 2); });
     m.links.forEach((l, i) => (l._side = i % 2 ? 1 : -1));
     const body = [], lab = [];
-    m.links.forEach((l) => { const a = by[l.from], b = by[l.to]; if (!a || !b || hid.has(l.from) || hid.has(l.to)) return; const cross = !tree.treeLink.has(l.id); const g = MS.edgeGeom(a, b, l, !cross, m.orient || "v"); const col = cross ? T.cross : T.edge;
+    m.links.forEach((l) => {
+      const a = by[l.from], b = by[l.to]; if (!a || !b || hid.has(l.from) || hid.has(l.to)) return; const cross = !tree.treeLink.has(l.id); const g = MS.edgeGeom(a, b, l, !cross, m.orient || "v"); const col = cross ? T.cross : T.edge;
       body.push(`<path d="${g.d}" fill="none" stroke="${col}" stroke-width="1.9" stroke-linecap="round"${cross ? ' stroke-dasharray="7 5"' : ""} marker-end="url(#a${cross ? "x" : ""})"/>`);
       x0 = Math.min(x0, g.m.x - 60); x1 = Math.max(x1, g.m.x + 60); y0 = Math.min(y0, g.m.y - 14); y1 = Math.max(y1, g.m.y + 14);
-      if (labels && l.label.trim()) { const w = MS.textW(l.label, 12, 400, true) + 20; lab.push(`<rect x="${(g.m.x - w / 2).toFixed(1)}" y="${(g.m.y - 11).toFixed(1)}" width="${w.toFixed(1)}" height="22" rx="10" fill="${T.pillFill}" stroke="${T.line}"/><text x="${g.m.x.toFixed(1)}" y="${(g.m.y + 4).toFixed(1)}" text-anchor="middle" font-size="12" font-style="italic" fill="${cross ? T.cross : T.pillInk}">${esc(l.label)}</text>`); } });
-    const nodes = vis.map((n) => { const root = m.root === n.id; const [f, s] = root ? ROOTC : gcol(n.group); const tx = n._lines.map((ln, i) => `<text x="${n.x.toFixed(1)}" y="${(n.y + (i - (n._lines.length - 1) / 2) * n._lh + n._size * 0.34).toFixed(1)}" text-anchor="middle" font-size="${n._size}" font-weight="${root ? 700 : 550}" fill="${root ? "#fff" : "#2b2824"}">${esc(ln)}</text>`).join("");
-      return `<rect x="${(n.x - n._w / 2).toFixed(1)}" y="${(n.y - n._h / 2).toFixed(1)}" width="${n._w}" height="${n._h}" rx="${root ? 16 : 11}" fill="${f}" stroke="${s}" stroke-width="1.8"/>${tx}`; }).join("");
+      if (labels && l.label.trim()) { const w = MS.textW(l.label, 12, 400, true) + 20; lab.push(`<rect x="${(g.m.x - w / 2).toFixed(1)}" y="${(g.m.y - 11).toFixed(1)}" width="${w.toFixed(1)}" height="22" rx="10" fill="${T.pillFill}" stroke="${T.line}"/><text x="${g.m.x.toFixed(1)}" y="${(g.m.y + 4).toFixed(1)}" text-anchor="middle" font-size="12" font-style="italic" fill="${cross ? T.cross : T.pillInk}">${esc(l.label)}</text>`); }
+    });
+    const nodes = vis.map((n) => {
+      const root = m.root === n.id; const [f, s] = root ? ROOTC : gcol(n.group); const tx = n._lines.map((ln, i) => `<text x="${n.x.toFixed(1)}" y="${(n.y + (i - (n._lines.length - 1) / 2) * n._lh + n._size * 0.34).toFixed(1)}" text-anchor="middle" font-size="${n._size}" font-weight="${root ? 700 : 550}" fill="${root ? "#fff" : "#2b2824"}">${esc(ln)}</text>`).join("");
+      return `<rect x="${(n.x - n._w / 2).toFixed(1)}" y="${(n.y - n._h / 2).toFixed(1)}" width="${n._w}" height="${n._h}" rx="${root ? 16 : 11}" fill="${f}" stroke="${s}" stroke-width="1.8"/>${tx}`;
+    }).join("");
     const pad = 50, W = x1 - x0 + pad * 2, Hh = y1 - y0 + pad * 2 + 30;
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${(x0 - pad).toFixed(0)} ${(y0 - pad - 30).toFixed(0)} ${W.toFixed(0)} ${Hh.toFixed(0)}" width="${W.toFixed(0)}" height="${Hh.toFixed(0)}" font-family="system-ui,'Segoe UI',Roboto,Arial,sans-serif"><title>${esc(m.title)}</title>` +
       `<defs><marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1,1.2 L9,5 L1,8.8 z" fill="${T.edge}"/></marker><marker id="ax" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1,1.2 L9,5 L1,8.8 z" fill="${T.cross}"/></marker></defs>` +
@@ -1242,24 +1353,24 @@
   function exportMenu() {
     const r = $("#btnExport").getBoundingClientRect(), m = curMap();
     showMenu([["Salva con nome…", () => save(true), "Ctrl+Maiusc+S"], null, ["Mappa corrente come immagine SVG", () => m && download(slug(m.title) + ".svg", svgString(m, true), "image/svg+xml")], ["Mappa corrente come immagine PNG", () => m && exportPNG(m)],
-      ["Tutto il progetto in Markdown", () => download(slug(S.p.title) + ".md", MS.markdown(S.p), "text/markdown")], ["Progetto come file .json", () => download(slug(S.p.title) + ".mapstudio.json", MS.serialize(S.p, true), "application/json")], null, ["Stampa la mappa", () => { fit(false); setTimeout(() => window.print(), 80); }]], r.left, r.bottom + 6);
+    ["Tutto il progetto in Markdown", () => download(slug(S.p.title) + ".md", MS.markdown(S.p), "text/markdown")], ["Progetto come file .json", () => download(slug(S.p.title) + ".mapstudio.json", MS.serialize(S.p, true), "application/json")], null, ["Stampa la mappa", () => { fit(false); setTimeout(() => window.print(), 80); }]], r.left, r.bottom + 6);
   }
   function openMenu() {
     const r = $("#btnOpen").getBoundingClientRect();
     const recGd = MS.gd && MS.gd.recall();
     showMenu([MS.gd ? ["Apri / salva su Google Drive…", () => openDriveDialog()] : null,
-      recGd ? ["Riprendi da Drive («" + recGd.name + "»)", () => resumeDriveFile()] : null,
-      MS.gd ? null : null,
-      MS.ws.supported() ? ["Apri una cartella di lavoro (con l'agente)…", () => MS.ws.pick()] : null,
-      MS.ws.supported() ? ["Riprendi l'ultima cartella di lavoro", async () => { if (!(await MS.ws.resume())) toast("Nessuna cartella da riprendere: aprila di nuovo."); }] : null,
-      MS.ws.supported() ? null : null,
-      ["Apri un file…", () => openDialog("replace"), "Ctrl+O"],
-      ["Aggiungi mappe da file…", () => openDialog("add")],
-      ["Importa una cartella (mappe / PDF)…", () => openFolderDialog("replace")],
+    recGd ? ["Riprendi da Drive («" + recGd.name + "»)", () => resumeDriveFile()] : null,
+    MS.gd ? null : null,
+    MS.ws.supported() ? ["Apri una cartella di lavoro (con l'agente)…", () => MS.ws.pick()] : null,
+    MS.ws.supported() ? ["Riprendi l'ultima cartella di lavoro", async () => { if (!(await MS.ws.resume())) toast("Nessuna cartella da riprendere: aprila di nuovo."); }] : null,
+    MS.ws.supported() ? null : null,
+    ["Apri un file…", () => openDialog("replace"), "Ctrl+O"],
+    ["Aggiungi mappe da file…", () => openDialog("add")],
+    ["Importa una cartella (mappe / PDF)…", () => openFolderDialog("replace")],
       null,
-      ["Nuovo progetto vuoto", () => { if ((S.dirty || MS.ws.active) && !confirm(MS.ws.active ? "Questo scollega la cartella di lavoro. Continuare?" : "Ci sono modifiche non salvate. Continuare?")) return; const p = MS.newProject("Nuovo progetto"); p.maps.push(MS.newMap("Prima mappa")); loadProject(p); }],
-      ["Progetto di esempio", () => { if (S.dirty && !confirm("Ci sono modifiche non salvate. Continuare?")) return; loadProject(MS.demo()); }],
-      store.get("ms.auto.v1") ? ["Ripristina l'ultima sessione", () => { try { loadProject(MS.importAny(JSON.parse(store.get("ms.auto.v1")))); } catch (e) { toast("Sessione non leggibile"); } }] : null], r.left, r.bottom + 6);
+    ["Nuovo progetto vuoto", () => { if ((S.dirty || MS.ws.active) && !confirm(MS.ws.active ? "Questo scollega la cartella di lavoro. Continuare?" : "Ci sono modifiche non salvate. Continuare?")) return; const p = MS.newProject("Nuovo progetto"); p.maps.push(MS.newMap("Prima mappa")); loadProject(p); }],
+    ["Progetto di esempio", () => { if (S.dirty && !confirm("Ci sono modifiche non salvate. Continuare?")) return; loadProject(MS.demo()); }],
+    store.get("ms.auto.v1") ? ["Ripristina l'ultima sessione", () => { try { loadProject(MS.importAny(JSON.parse(store.get("ms.auto.v1")))); } catch (e) { toast("Sessione non leggibile"); } }] : null], r.left, r.bottom + 6);
   }
 
   /* ── tastiera ── */
@@ -1294,11 +1405,38 @@
   document.addEventListener("keyup", (e) => { if (e.key === " " && S.space) { S.space = false; svg.classList.toggle("pan", S.tool === "pan"); } });
 
   /* ── avvio ── */
-  function renderAll() { $("#projTitle").value = S.p.title; renderViews(); renderToolbox(); renderZoom(); if (S.view === "map") { build(); const c = cam(); c.set ? applyCam() : fit(false, null, true); } else setView(S.view); renderLeft(); renderRight(); setDirty(S.dirty); }
-  function onResize() { if (S.view === "map") { const c = cam(); if (!c.set) fit(false); drawMini(); } }
+  function renderAll() { $("#projTitle").value = S.p.title; renderViews(); renderToolbox(); renderZoom(); if (S.view === "map") { build(); const c = cam(); c.set ? applyCam() : fit(false, null, true); } else setView(S.view); renderLeft(); renderRight(); setDirty(S.dirty); syncChrome(); }
+  let wasNarrow = innerWidth < 900;
+  function onResize() {
+    const narrow = innerWidth < 900;
+    if (narrow && !wasNarrow) { app.dataset.left = "closed"; app.dataset.right = "closed"; }
+    else if (narrow && app.dataset.left === "open" && app.dataset.right === "open") { app.dataset.right = "closed"; }
+    wasNarrow = narrow;
+    syncChrome();
+    if (S.view === "map") { const c = cam(); if (!c.set) fit(false); drawMini(); }
+  }
   window.addEventListener("resize", onResize);
-  $("#btnLeft").onclick = () => { app.dataset.left = app.dataset.left === "open" ? "closed" : "open"; setTimeout(onResize, 20); };
+  $("#btnLeft").onclick = () => {
+    const open = app.dataset.left !== "open";
+    if (open && innerWidth < 900) app.dataset.right = "closed";
+    app.dataset.left = open ? "open" : "closed";
+    syncChrome();
+    setTimeout(onResize, 20);
+  };
+  if ($("#backdrop")) $("#backdrop").onclick = () => { app.dataset.left = "closed"; app.dataset.right = "closed"; syncChrome(); setTimeout(onResize, 20); };
   $("#btnUndo").onclick = undo; $("#btnRedo").onclick = redo; $("#btnSave").onclick = () => save(false); $("#btnOpen").onclick = openMenu; $("#btnExport").onclick = exportMenu;
+  if ($("#btnTopMore")) $("#btnTopMore").onclick = () => {
+    const r = $("#btnTopMore").getBoundingClientRect(), m = curMap();
+    showMenu([
+      ["Esporta / Scarica…", exportMenu],
+      ["Salva con nome…", () => save(true)],
+      m ? ["Mappa corrente (PNG)", () => exportPNG(m)] : null,
+      ["Tutto il progetto (Markdown)", () => download(slug(S.p.title) + ".md", MS.markdown(S.p), "text/markdown")],
+      null,
+      ["Cambia tema chiaro/scuro", () => $("#btnTheme").click()],
+      ["Guida rapida", openHelp],
+    ], r.left, r.bottom + 6);
+  };
   $("#btnTheme").onclick = () => { const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light"); const nx = cur === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = nx; store.set("ms.theme", nx); setTimeout(drawMini, 30); };
   $("#projTitle").addEventListener("change", (e) => { S.p.title = e.target.value.trim() || "Progetto"; commit(); });
   $("#projTitle").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
@@ -1377,7 +1515,7 @@
   function wsMenu() {
     const r = $("#wsChip").getBoundingClientRect(), ws = MS.ws;
     showMenu([["Sincronizza ora", async () => { ws.forcePoll = true; await ws.poll(); await ws.flush(true); ws.forcePoll = false; toast("Cartella sincronizzata"); }],
-      ["Copia le istruzioni per l'agente", async () => { const t = "Lavoriamo nella cartella condivisa con Map Studio («" + ws.name + "»). Leggi AGENTS.md qui dentro (e, se c'è, la skill atlas-concept-map), poi crea o modifica le mappe nei file di maps/. Le modifiche compaiono nell'app in tempo reale."; try { await navigator.clipboard.writeText(t); toast("Istruzioni copiate: incollale nella sessione dell'agente."); } catch (e) { prompt("Copia queste istruzioni:", t); } }],
+    ["Copia le istruzioni per l'agente", async () => { const t = "Lavoriamo nella cartella condivisa con Map Studio («" + ws.name + "»). Leggi AGENTS.md qui dentro (e, se c'è, la skill atlas-concept-map), poi crea o modifica le mappe nei file di maps/. Le modifiche compaiono nell'app in tempo reale."; try { await navigator.clipboard.writeText(t); toast("Istruzioni copiate: incollale nella sessione dell'agente."); } catch (e) { prompt("Copia queste istruzioni:", t); } }],
       null, ["Scollega la cartella (i file restano dov'è)", () => { ws.close(); toast("Cartella scollegata: ora lavori solo nel browser."); }]], r.left, r.bottom + 6);
   }
   $("#wsChip").onclick = wsMenu;

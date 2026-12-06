@@ -2,7 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Map Studio — mappe concettuali</title>
 <meta name="description" content="Editor di mappe concettuali: trascina nodi e archi, dettagli per concetto, collegamenti tra mappe, ripasso. Funziona offline, nessun dato lascia il tuo computer.">
 <meta name="theme-color" content="#5b4a8a">
@@ -29,6 +29,7 @@
       <button id="btnExport" class="btn" aria-haspopup="menu"><span data-icon="download" data-size="16"></span>Esporta<span data-icon="chevron" data-size="14"></span></button>
       <button id="btnHelp" class="ib" data-icon="help" title="Guida rapida" aria-label="Guida rapida"></button>
       <button id="btnTheme" class="ib" data-icon="theme" title="Tema chiaro/scuro" aria-label="Tema"></button>
+      <button id="btnTopMore" class="ib top-more" data-icon="more" title="Altre opzioni (Esporta, Guida, Tema)" aria-label="Altre opzioni" aria-haspopup="menu"></button>
     </div>
   </header>
 
@@ -55,6 +56,7 @@
   </main>
 
   <aside id="right" aria-label="Dettagli"></aside>
+  <div id="backdrop" class="backdrop" hidden></div>
 </div>
 <div id="menu" class="menu" hidden role="menu"></div>
 <div id="toast" class="toast" hidden role="status"></div>
