@@ -560,7 +560,7 @@
 
   /* ── cambio mappa / vista ── */
   function setMap(id, opts) {
-    closeInline(true); S.mapId = id; S.sel = new Set(); S.selEdge = null; build();
+    closeInline(true); S.mapId = id; S.summaryMap = id; S.editSummary = false; S.sel = new Set(); S.selEdge = null; build();
     const c = cam(); if (!c.set) fit(false, null, true); else applyCam();
     renderLeft(); refreshPanels();
     if (S.view !== "map") setView("map");
@@ -574,15 +574,18 @@
   const showEl = (e, on) => { if (on) e.removeAttribute("hidden"); else e.setAttribute("hidden", ""); };
   const VIEWS = [["map", "Mappa"], ["overview", "Panoramica"], ["frasi", "Frasi"], ["ripasso", "Ripasso"], ["riassunto", "Riassunto"]];
   function openSummary(mapId) {
-    if (mapId) S.summaryMap = mapId;
-    else if (!S.summaryMap) S.summaryMap = S.mapId;
+    S.summaryMap = mapId || S.mapId;
     S.editSummary = false; S.sumEditor = null;
     setView("riassunto");
   }
   function setView(v, silent) {
     if (S.view === "riassunto" && v !== "riassunto" && S.sumEditor) { S.sumEditor.flush(); S.sumEditor = null; S.editSummary = false; }
+    const fromMap = S.view === "map";
     S.view = v; app.dataset.view = v; closeInline(true);
-    if (v === "riassunto" && (!S.summaryMap || (S.summaryMap !== "all" && !S.p.maps.some((m) => m.id === S.summaryMap)))) S.summaryMap = S.mapId || (S.p.maps[0] && S.p.maps[0].id) || "all";
+    if (v === "riassunto") {
+      if (fromMap && S.mapId) S.summaryMap = S.mapId;
+      else if (!S.summaryMap || (S.summaryMap !== "all" && !S.p.maps.some((m) => m.id === S.summaryMap))) S.summaryMap = S.mapId || (S.p.maps[0] && S.p.maps[0].id) || "all";
+    }
     if (innerWidth < 900 && v !== "map") { app.dataset.left = "closed"; app.dataset.right = "closed"; }
     showEl($("#svg"), v === "map"); showEl($("#ov"), v === "overview"); $("#legend").hidden = v !== "map" || !$("#legend").children.length; $("#study").hidden = !(v === "frasi" || v === "ripasso" || v === "riassunto");
     $("#toolbox").hidden = v !== "map"; $("#zoombox").hidden = v !== "map"; $("#mini").hidden = v !== "map";
