@@ -27,6 +27,8 @@
     };
     if (String(m.folder || "").trim()) o.folder = String(m.folder).trim();
     if (String(m.summary || "").trim()) o.summary = String(m.summary).trim();
+    const rs = MS.readStatus(m);
+    if (rs !== "unread") o.read_status = rs;
     return o;
   };
   /** Legge e ripulisce un file di mappa; restituisce null se non è (ancora) valido. */
@@ -41,6 +43,8 @@
     const spec = { title: String(raw.title || "Mappa"), focus_question: String(raw.focus_question || raw.question || ""), root, orient: raw.orient === "h" ? "h" : "v", nodes, links };
     if (raw.folder && String(raw.folder).trim()) spec.folder = String(raw.folder).trim();
     if (raw.summary && String(raw.summary).trim()) spec.summary = String(raw.summary);
+    const rs = raw.read_status || raw.readStatus;
+    if (rs === "reread" || rs === "read") spec.read_status = rs;
     return spec;
   };
   const linkId = (l) => l.from + ">" + l.to;
@@ -48,7 +52,9 @@
     const lay = (layout && layout[stem]) || {};
     const nodes = spec.nodes.map((n) => { const p = lay.nodes && lay.nodes[n.id]; const o = { id: n.id, label: n.label, group: n.group || "", detail: n.detail || "" }; if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) { o.x = p.x; o.y = p.y; if (p.collapsed) o.collapsed = true; } return o; });
     const links = spec.links.map((l) => { const o = { id: linkId(l), from: l.from, to: l.to, label: l.label || "" }; const off = lay.links && lay.links[linkId(l)]; if (off && Number.isFinite(off.dx) && Number.isFinite(off.dy)) o.off = { dx: off.dx, dy: off.dy }; return o; });
-    return { id: stem, title: spec.title, folder: spec.folder || "", question: spec.focus_question, summary: spec.summary || "", root: spec.root, orient: spec.orient, nodes, links };
+    const m = { id: stem, title: spec.title, folder: spec.folder || "", question: spec.focus_question, summary: spec.summary || "", root: spec.root, orient: spec.orient, nodes, links };
+    if (spec.read_status === "reread" || spec.read_status === "read") m.readStatus = spec.read_status;
+    return m;
   };
   const layoutOf = (p) => { const out = {}; p.maps.forEach((m) => { const nodes = {}, links = {}; m.nodes.forEach((n) => { if (Number.isFinite(n.x)) { nodes[n.id] = { x: Math.round(n.x * 10) / 10, y: Math.round(n.y * 10) / 10 }; if (n.collapsed) nodes[n.id].collapsed = true; } }); m.links.forEach((l) => { if (l.off && (l.off.dx || l.off.dy)) links[linkId(l)] = { dx: Math.round(l.off.dx * 10) / 10, dy: Math.round(l.off.dy * 10) / 10 }; }); out[m.id] = { nodes, links }; });
     return out;
@@ -59,7 +65,7 @@
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ws.merge3 = (base, local, disk) => {
     const out = { conflicts: [] };
-    for (const k of ["title", "focus_question", "summary", "root", "orient"]) out[k] = same(disk[k], base[k]) ? local[k] : disk[k];
+    for (const k of ["title", "focus_question", "summary", "read_status", "root", "orient"]) out[k] = same(disk[k], base[k]) ? local[k] : disk[k];
     const mergeList = (key, id) => {
       const by = (a) => { const o = {}; (a || []).forEach((x) => (o[id(x)] = x)); return o; };
       const B = by(base[key]), L = by(local[key]), D = by(disk[key]);
@@ -222,10 +228,11 @@
     const merged = same(local, base) ? disk : ws.merge3(base, local, disk);
     const before = JSON.parse(JSON.stringify({ nodes: m.nodes.map((n) => ({ id: n.id, label: n.label, group: n.group, detail: n.detail })), links: m.links.map((l) => ({ from: l.from, to: l.to })) }));
     const byOld = {}; m.nodes.forEach((n) => (byOld[n.id] = n)); const oldLinks = {}; m.links.forEach((l) => (oldLinks[linkId(l)] = l));
-    const fresh = ws.specToMap({ title: merged.title, focus_question: merged.focus_question, root: merged.root, orient: merged.orient, nodes: merged.nodes, links: merged.links }, stem, null);
+    const fresh = ws.specToMap({ title: merged.title, focus_question: merged.focus_question, summary: merged.summary, read_status: merged.read_status, root: merged.root, orient: merged.orient, nodes: merged.nodes, links: merged.links }, stem, null);
     fresh.nodes.forEach((n) => { const o = byOld[n.id]; if (o) { n.x = o.x; n.y = o.y; if (o.collapsed) n.collapsed = true; } });
     fresh.links.forEach((l) => { const o = oldLinks[l.id]; if (o && o.off) l.off = o.off; });
-    Object.assign(m, { title: fresh.title, question: fresh.question, root: fresh.root, orient: fresh.orient, nodes: fresh.nodes, links: fresh.links });
+    Object.assign(m, { title: fresh.title, question: fresh.question, summary: fresh.summary, root: fresh.root, orient: fresh.orient, nodes: fresh.nodes, links: fresh.links });
+    if (fresh.readStatus) m.readStatus = fresh.readStatus; else delete m.readStatus;
     placeMissing(m);
     ws.files[stem] = { text: cur.text, mtime: cur.mtime, size: cur.size };
     const d = describe(before, { nodes: fresh.nodes, links: fresh.links });

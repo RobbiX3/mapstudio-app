@@ -1259,6 +1259,75 @@
     } else updateHlPop();
   }
 
+  const READ_STATUS_UI = {
+    unread: { label: "Ancora da leggere", icon: "unread", cls: "st-unread" },
+    reread: { label: "Da rileggere", icon: "sync", cls: "st-reread" },
+    read: { label: "Letto", icon: "check", cls: "st-read" },
+  };
+  let gdReadSyncT = 0;
+  let gdReadSyncPending = false;
+  let gdReadSyncBusy = false;
+  async function flushReadStatusDriveSync() {
+    clearTimeout(gdReadSyncT);
+    if (!gdReadSyncPending || gdReadSyncBusy || !MS.gd || !MS.gd.active) return;
+    gdReadSyncPending = false;
+    if (!MS.gd.getToken()) {
+      toast("Stato salvato in locale: ricollega Google Drive per sincronizzarlo sugli altri dispositivi.", "Ricollega", () => {
+        flushPendingEdits(); autosave(); MS.gd.startAuth("save");
+      }, 7000);
+      return;
+    }
+    gdReadSyncBusy = true;
+    try {
+      await MS.gd.saveProject(S.p);
+    } catch (e) {
+      if (e && e.code === "AUTH_REQUIRED") {
+        toast("Sessione Drive scaduta: ricollega Google Drive per sincronizzarlo sugli altri dispositivi.", "Ricollega", () => {
+          flushPendingEdits(); autosave(); MS.gd.startAuth("save");
+        }, 7000);
+      } else {
+        toast("Errore salvataggio Drive: " + (e && e.message ? e.message : e));
+      }
+    } finally {
+      gdReadSyncBusy = false;
+      if (gdReadSyncPending) flushReadStatusDriveSync();
+    }
+  }
+  function scheduleReadStatusDriveSync() {
+    if (!MS.gd || !MS.gd.active) {
+      if (!MS.ws.active && !S._warnedLocalReadStatus) {
+        S._warnedLocalReadStatus = true;
+        toast("Stato salvato in locale. Collega Google Drive (Apri → Google Drive) per sincronizzarlo su tutti i dispositivi.", null, null, 5500);
+      }
+      return;
+    }
+    gdReadSyncPending = true;
+    clearTimeout(gdReadSyncT);
+    gdReadSyncT = setTimeout(() => { flushReadStatusDriveSync(); }, 600);
+  }
+  function updateReadStatusBtn(card, btn, st) {
+    const info = READ_STATUS_UI[st] || READ_STATUS_UI.unread;
+    const nextInfo = READ_STATUS_UI[MS.nextReadStatus(st)];
+    btn.className = "btn sm sum-status-btn " + info.cls;
+    btn.dataset.readStatus = st;
+    btn.innerHTML = MS.icon(info.icon, 14) + "<span>" + esc(info.label) + "</span>";
+    btn.title = "Stato lettura: " + info.label + " — clicca per cambiare in «" + nextInfo.label + "»";
+    btn.setAttribute("aria-label", "Stato lettura: " + info.label + ". Cambia in " + nextInfo.label);
+    if (card) {
+      card.classList.remove("st-unread", "st-reread", "st-read");
+      card.classList.add(info.cls);
+    }
+  }
+  function cycleMapReadStatus(m, card, btn) {
+    const next = MS.nextReadStatus(MS.readStatus(m));
+    if (next === "unread") delete m.readStatus;
+    else m.readStatus = next;
+    updateReadStatusBtn(card, btn, next);
+    commit();
+    autosave();
+    scheduleReadStatusDriveSync();
+  }
+
   function renderStudy() {
     if (!sumHandlersBound) {
       sumHandlersBound = true;
@@ -1350,7 +1419,8 @@
 
       const maps = isSingle ? S.p.maps.filter((m) => m.id === curId) : S.p.maps;
       maps.forEach((m) => {
-        const card = H("article", "sum-card");
+        const st = MS.readStatus(m);
+        const card = H("article", "sum-card " + READ_STATUS_UI[st].cls);
         const head = H("div", "sum-head");
         const meta = H("div", "sum-meta");
         if (m.folder) meta.append(H("span", "tag", esc(m.folder)));
@@ -1358,6 +1428,10 @@
         if (m.question) meta.append(H("p", "sum-q", esc(m.question)));
         head.append(meta);
         const acts = H("div", "grp"); acts.style.flexWrap = "wrap";
+        const stBtn = H("button", "btn sm sum-status-btn"); stBtn.type = "button";
+        updateReadStatusBtn(card, stBtn, st);
+        stBtn.onclick = () => cycleMapReadStatus(m, card, stBtn);
+        acts.append(stBtn);
         if (!isSingle) {
           const only = H("button", "btn sm", "Apri solo questa"); only.onclick = () => { S.summaryMap = m.id; S.editSummary = false; renderStudy(); };
           const gm = H("button", "btn sm", "Mappa"); gm.onclick = () => goto(m.id);
@@ -1448,6 +1522,8 @@
   async function save(as) {
     flushPendingEdits();
     clearTimeout(autoT);
+    clearTimeout(gdReadSyncT);
+    gdReadSyncPending = false;
     autosave();
     if (MS.ws.active && !as) { await MS.ws.flush(true); toast("Salvato nella cartella «" + MS.ws.name + "»"); return; }
     if (MS.gd && MS.gd.active && !as) {
@@ -1715,11 +1791,25 @@
     }
     const inp = $("#file"); inp.value = ""; inp.onchange = () => openFiles(inp.files, mode); inp.click();
   }
-  function loadProject(p) {
+  function loadProject(p, opts) {
+    const keepView = !!(opts && opts.preserveView);
+    const prevView = S.view, prevMapId = S.mapId, prevSummaryMap = S.summaryMap, prevStudyMap = S.studyMap;
+    const prevStudyScroll = $("#study") ? $("#study").scrollTop : 0;
+    clearTimeout(gdReadSyncT); gdReadSyncPending = false;
     if (MS.ws.active) MS.ws.close();                       // aprire un altro progetto scollega la cartella di lavoro
     if (MS.gd && MS.gd.active) MS.gd.detach(true);
-    S.p = p; S.mapId = p.maps[0] && p.maps[0].id; S.summaryMap = S.mapId; S.editSummary = false; S.sumEditor = null; S.sel = new Set(); S.selEdge = null; S.undo = []; S.redo = []; S.file = null; S.last = snap(); S.q = ""; S.folders = []; S.openFolders.clear(); Object.keys(cams).forEach((k) => delete cams[k]);
-    $("#projTitle").value = p.title; setDirty(false); setView("map", true); renderAll(); fit(false, null, true); autosave();
+    S.p = p;
+    S.mapId = keepView && prevMapId && p.maps.some((m) => m.id === prevMapId) ? prevMapId : (p.maps[0] && p.maps[0].id);
+    S.summaryMap = keepView && (prevSummaryMap === "all" || (prevSummaryMap && p.maps.some((m) => m.id === prevSummaryMap))) ? prevSummaryMap : S.mapId;
+    S.studyMap = keepView && (prevStudyMap === "all" || (prevStudyMap && p.maps.some((m) => m.id === prevStudyMap))) ? prevStudyMap : "all";
+    S.editSummary = false; S.sumEditor = null; S.sel = new Set(); S.selEdge = null; S.undo = []; S.redo = []; S.file = null; S.last = snap(); S.q = ""; S.folders = []; S.openFolders.clear(); Object.keys(cams).forEach((k) => delete cams[k]);
+    $("#projTitle").value = p.title; setDirty(false);
+    S.view = keepView ? prevView : "map";
+    if (!keepView) setView("map", true);
+    renderAll();
+    if (!keepView || S.view === "map") fit(false, null, true);
+    if (keepView && (S.view === "riassunto" || S.view === "frasi" || S.view === "ripasso") && $("#study")) $("#study").scrollTop = prevStudyScroll;
+    autosave();
   }
   function svgString(m, labels) {
     const T = { edge: "#8a8174", cross: "#b4527a", pillFill: "#fffaf3", pillInk: "#6f675b", bg: "#fbf8f3", line: "#e4ded3" };
@@ -1865,6 +1955,7 @@
   window.addEventListener("pagehide", () => {
     flushPendingEdits();
     autosave();
+    flushReadStatusDriveSync();
     if (MS.ws.active) MS.ws.flush(true);
   });
   let dd = 0;
@@ -1923,7 +2014,7 @@
     commitExternal() {
       if (!S.p.maps.some((m) => m.id === S.mapId)) S.mapId = S.p.maps[0].id;
       const m = curMap(); const ids = new Set(m.nodes.map((n) => n.id)); S.sel = new Set([...S.sel].filter((i) => ids.has(i))); S.selEdge = null;
-      if (S.view === "map") { build(); paintSel(); const c = cam(); if (!c.set) fit(false, null, true); } else if (S.view === "overview") renderOverview(); else if (S.view === "frasi" || S.view === "ripasso") renderStudy();
+      if (S.view === "map") { build(); paintSel(); const c = cam(); if (!c.set) fit(false, null, true); } else if (S.view === "overview") renderOverview(); else if (S.view === "frasi" || S.view === "ripasso" || (S.view === "riassunto" && !S.editSummary)) renderStudy();
       flashIds.forEach((i) => { const g = R.nodes[i]; if (g) { g.classList.add("flash"); setTimeout(() => g.classList.remove("flash"), 2600); } }); flashIds.clear();
       commit(); renderLeft(); renderRight();
     },
@@ -2606,13 +2697,13 @@
   async function checkDriveRemoteUpdate(force) {
     if (!MS.gd || !MS.gd.active || !MS.gd.fileId || !MS.gd.getToken() || MS.gd.status === "busy") return false;
     const now = Date.now();
-    if (!force && now - lastDriveCheckAt < 15000) return false;
+    if (!force && now - lastDriveCheckAt < 5000) return false;
     lastDriveCheckAt = now;
     try {
       const remote = await MS.gd.getMeta(MS.gd.fileId);
       if (remote && remote.modifiedTime && MS.gd.modifiedTime && remote.modifiedTime !== MS.gd.modifiedTime) {
         if (!S.dirty) {
-          await MS.gd.openFileById(MS.gd.fileId);
+          await MS.gd.openFileById(MS.gd.fileId, { preserveView: true });
           return true;
         }
         toast("Su Google Drive c'è una versione più recente («" + MS.gd.fileName + "»)", "Aggiorna", () => MS.gd.pullLatest(), 9000);
@@ -2639,7 +2730,10 @@
     }
     if (!store.get("ms.seenHelp") && !window.MS_PRELOAD && !gdAuth) { store.set("ms.seenHelp", "1"); setTimeout(() => toast("Prima volta qui? La guida rapida è nel pulsante ?", "Aprila", openHelp, 9000), 800); }
     window.MSApp = { ws: MS.ws, gd: MS.gd, ai: MS.ai, openDriveDialog, openPdfAiDialog, checkDriveRemoteUpdate, S, goto, select, build, fit, commit, curMap, save, setView, relayout, openFiles, importFolderItems, loadProject, svgString };     // per i test e per chi vuole estenderla
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) checkDriveRemoteUpdate(false); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) flushReadStatusDriveSync();
+      else checkDriveRemoteUpdate(false);
+    });
     window.addEventListener("focus", () => checkDriveRemoteUpdate(false));
     window.addEventListener("hashchange", () => {
       const nextAuth = MS.gd ? MS.gd.consumeRedirect() : null;

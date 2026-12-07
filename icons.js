@@ -48,6 +48,7 @@
     map: "M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14",
     cards: "M4 7h12v13H4zM8 7V4h12v13h-4",
     check: "M5 12l5 5 9-10",
+    unread: circ(12, 12, 8),
     alert: "M12 4l9 16H3zM12 10v4M12 17h.01",
     agent: "M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z",
     copy: "M8 8h11v12H8zM5 16V4h11",

@@ -6,6 +6,13 @@
 
   MS.uid = (p = "i") => p + Math.random().toString(36).slice(2, 9);
   MS.FORMAT = "atlas-mapstudio";
+  MS.READ_STATUSES = ["unread", "reread", "read"];
+  MS.normReadStatus = (v) => (v === "reread" || v === "read" ? v : "unread");
+  MS.readStatus = (m) => MS.normReadStatus(m && (m.readStatus || m.read_status));
+  MS.nextReadStatus = (cur) => {
+    const i = MS.READ_STATUSES.indexOf(MS.normReadStatus(cur));
+    return MS.READ_STATUSES[(i + 1) % MS.READ_STATUSES.length];
+  };
 
   /* ── testo: radici delle parole (per confrontare concetti in mappe diverse) ── */
   const STOP = new Set(("anche altri altre dalla dalle degli delle dello dell nella nelle nello sono essere della dove come quando quindi mentre " +
@@ -43,6 +50,8 @@
       .map((l) => ({ id: MS.uid("l"), from: String(l.from), to: String(l.to), label: String(l.label || "").trim() }));
     const root = spec.root != null && seen.has(String(spec.root)) ? String(spec.root) : nodes[0] && nodes[0].id;
     const m = { id: MS.uid("m"), title: spec.title || "Mappa " + ((idx || 0) + 1), folder: spec.folder ? String(spec.folder).trim() : "", question: spec.focus_question || spec.question || "", summary: String(spec.summary || ""), root, nodes, links, orient: spec.orient || "v" };
+    const rs = MS.normReadStatus(spec.read_status || spec.readStatus);
+    if (rs !== "unread") m.readStatus = rs;
     MS.layoutMap(m);
     return m;
   };
@@ -63,6 +72,9 @@
       used.add(m.id);
       if (oldId) mapId[oldId] = m.id;
       m.links = (m.links || []).map((l) => Object.assign({}, l, { id: l.id || MS.uid("l") }));
+      const rs = MS.normReadStatus(m.readStatus || m.read_status);
+      if (rs !== "unread") m.readStatus = rs; else delete m.readStatus;
+      delete m.read_status;
       if (m.nodes.some((n) => typeof n.x !== "number")) MS.layoutMap(m);
       dst.maps.push(m);
     });
@@ -88,7 +100,12 @@
       const p = Object.assign(MS.newProject(), data);
       p.crossLinks = p.crossLinks || [];
       p.dismissed = p.dismissed || [];
-      p.maps.forEach((m) => { if (m.nodes.some((n) => typeof n.x !== "number")) MS.layoutMap(m); });
+      p.maps.forEach((m) => {
+        const rs = MS.normReadStatus(m.readStatus || m.read_status);
+        if (rs !== "unread") m.readStatus = rs; else delete m.readStatus;
+        delete m.read_status;
+        if (m.nodes.some((n) => typeof n.x !== "number")) MS.layoutMap(m);
+      });
       if (data.autolink) { MS.autoLink(p); delete p.autolink; }                   // file creato da pdf_to_maps.py: collega le mappe da solo
       return p;
     }

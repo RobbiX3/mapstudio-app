@@ -214,15 +214,15 @@
     if (chip) chip.hidden = true;
   };
 
-  gd.openFileById = async (fileId) => {
+  gd.openFileById = async (fileId, opts) => {
     const api = gd.api;
     gd.setStatus("busy");
     try {
       const { meta, data } = await gd.downloadFile(fileId);
       const proj = MS.importAny(data, meta.name);
-      api.loadProject(proj);
+      api.loadProject(proj, opts);
       gd.attach(meta);
-      api.toast("Caricato da Google Drive: «" + meta.name + "»");
+      if (!(opts && opts.quiet)) api.toast("Caricato da Google Drive: «" + meta.name + "»");
       return true;
     } catch (e) {
       if (e && e.code === "AUTH_REQUIRED") {
@@ -239,7 +239,7 @@
     if (!gd.active || !gd.fileId) return false;
     const api = gd.api;
     if (api.isDirty && api.isDirty() && !confirm("Ci sono modifiche locali non salvate su Drive. Vuoi sostituirle con l'ultima versione da Google Drive?")) return false;
-    return gd.openFileById(gd.fileId);
+    return gd.openFileById(gd.fileId, { preserveView: true });
   };
 
   gd.saveProject = async (p, forceOverwrite) => {
