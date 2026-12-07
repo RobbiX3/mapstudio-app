@@ -1551,6 +1551,21 @@ label.f {
   gap: 5px
 }
 
+.sum-hl-btn.on,
+.hl-er-btn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink)
+}
+
+.study.hl-active .sum-body {
+  cursor: pointer
+}
+
+.study.hl-active .sum-card {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line))
+}
+
 .hl-pop {
   position: fixed;
   left: 50%;

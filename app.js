@@ -1003,13 +1003,97 @@
     const rawSz = store.get("ms.sum.size");
     const sz = rawSz != null && rawSz !== "" ? Number(rawSz) : 15;
     const hl = store.get("ms.sum.hl");
+    const unit = store.get("ms.sum.unit");
     return {
       font: SUM_FONTS[f] ? f : "sans",
       size: Number.isFinite(sz) ? clamp(sz, 13, 22) : 15,
       hl: HL_SWATCHES.some(([k]) => k === hl) ? hl : "y",
+      unit: unit === "sentence" ? "sentence" : "word",
     };
   };
-  let sumSel = null, sumMark = null, sumHandlersBound = false;
+  let sumSel = null, sumMark = null, hlMode = false, hlErase = false, justHighlightedAt = 0, sumHandlersBound = false;
+
+  function caretAtPoint(x, y) {
+    if (document.caretRangeFromPoint) return document.caretRangeFromPoint(x, y);
+    if (document.caretPositionFromPoint) {
+      const pos = document.caretPositionFromPoint(x, y);
+      if (!pos) return null;
+      const r = document.createRange();
+      r.setStart(pos.offsetNode, pos.offset); r.collapse(true);
+      return r;
+    }
+    return null;
+  }
+
+  function tapVisSpan(body, x, y, unit) {
+    const r = caretAtPoint(x, y);
+    if (!r || !body.contains(r.startContainer)) return null;
+    if (r.startContainer.nodeType === 1 && r.startContainer.closest(".md-fig")) return null;
+    if (r.startContainer.nodeType === 3 && r.startContainer.parentElement && r.startContainer.parentElement.closest(".md-fig")) return null;
+    const br = r.getBoundingClientRect();
+    if (br && br.height > 0 && (x < br.left - 28 || x > br.right + 28 || y < br.top - 16 || y > br.bottom + 16)) return null;
+
+    const BLOCK_RE = /^(P|H[1-6]|LI|BLOCKQUOTE)$/;
+    const tw = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => {
+        if (n.nodeType === 1) return n.classList && n.classList.contains("md-fig") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+        return n.parentElement && n.parentElement.closest(".md-fig") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const segs = [];
+    let curSeg = null, segId = 0, vis = 0, lastBlock = null, node;
+    const ensureSeg = (id) => {
+      if (!curSeg || curSeg.id !== id) { curSeg = { id, text: "", visStart: vis, items: [] }; segs.push(curSeg); }
+      return curSeg;
+    };
+    while ((node = tw.nextNode())) {
+      if (node.nodeType === 1) {
+        if (node.tagName === "BR" || BLOCK_RE.test(node.tagName)) segId++;
+        continue;
+      }
+      const blk = node.parentElement ? node.parentElement.closest("p,h1,h2,h3,h4,h5,h6,li,blockquote") : null;
+      if (blk !== lastBlock) { segId++; lastBlock = blk; }
+      const seg = ensureSeg(segId);
+      seg.items.push({ node, off: seg.text.length });
+      seg.text += node.nodeValue;
+      vis += node.nodeValue.length;
+    }
+
+    let hitSeg = null, posInSeg = -1;
+    if (r.startContainer.nodeType === 3) {
+      for (const s of segs) {
+        const it = s.items.find((z) => z.node === r.startContainer);
+        if (it) { hitSeg = s; posInSeg = it.off + r.startOffset; break; }
+      }
+    } else if (r.startContainer.nodeType === 1) {
+      const blk = r.startContainer.closest("p,h1,h2,h3,h4,h5,h6,li,blockquote");
+      hitSeg = segs.find((s) => s.items.some((z) => z.node.parentElement && z.node.parentElement.closest("p,h1,h2,h3,h4,h5,h6,li,blockquote") === blk)) || null;
+      posInSeg = hitSeg ? 0 : -1;
+    }
+    if (!hitSeg || !hitSeg.text.trim()) return null;
+
+    const txt = hitSeg.text;
+    let a = posInSeg, b = posInSeg;
+    if (unit === "sentence") {
+      while (a > 0 && !/[.!?\n]/.test(txt[a - 1])) a--;
+      while (b < txt.length && !/[.!?\n]/.test(txt[b])) b++;
+      if (b < txt.length && /[.!?]/.test(txt[b])) b++;
+      while (a < b && /\s/.test(txt[a])) a++;
+      while (b > a && /\s/.test(txt[b - 1])) b--;
+    } else {
+      const isW = (c) => /[\p{L}\p{N}_'’-]/u.test(c);
+      let idx = posInSeg;
+      if (idx >= txt.length || !isW(txt[idx])) {
+        if (idx > 0 && isW(txt[idx - 1])) idx--;
+        else if (idx + 1 < txt.length && isW(txt[idx + 1])) idx++;
+      }
+      if (idx < 0 || idx >= txt.length || !isW(txt[idx])) return null;
+      a = idx; b = idx + 1;
+      while (a > 0 && isW(txt[a - 1])) a--;
+      while (b < txt.length && isW(txt[b])) b++;
+    }
+    return b > a ? { start: hitSeg.visStart + a, end: hitSeg.visStart + b } : null;
+  }
 
   function domSelToVis(body, range) {
     if (!body || !range || range.collapsed) return null;
@@ -1042,33 +1126,97 @@
     return p;
   }
 
+  function syncHlUi() {
+    const box = $("#study");
+    if (box) box.classList.toggle("hl-active", S.view === "riassunto" && !S.editSummary && hlMode);
+    const prefs = getSumPrefs();
+    document.querySelectorAll(".sum-tools .hl-sw").forEach((b, k) => {
+      const on = !hlErase && HL_SWATCHES[k][0] === prefs.hl;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    const erBtn = document.querySelector(".sum-tools .hl-er-btn");
+    if (erBtn) { erBtn.classList.toggle("on", hlMode && hlErase); erBtn.setAttribute("aria-pressed", String(hlMode && hlErase)); }
+    const modeBtn = document.querySelector(".sum-tools .sum-hl-btn");
+    if (modeBtn) { modeBtn.classList.toggle("on", hlMode && !hlErase); modeBtn.setAttribute("aria-pressed", String(hlMode)); }
+    updateHlPop();
+  }
+
   function updateHlPop() {
     const pop = $("#hlPop");
     if (!pop) return;
-    if (S.view !== "riassunto" || S.editSummary || (!sumSel && !sumMark)) { pop.hidden = true; return; }
+    if (S.view !== "riassunto" || S.editSummary || (!sumSel && !sumMark && !hlMode)) { pop.hidden = true; return; }
     pop.textContent = "";
     const prefs = getSumPrefs();
-    pop.append(H("span", "hl-pop-lbl", sumMark ? "Evidenziazione:" : "Evidenzia:"));
-    HL_SWATCHES.forEach(([col, name]) => {
-      const b = H("button", "hl-sw sw-" + col + (prefs.hl === col && !sumMark ? " on" : ""), "");
-      b.type = "button"; b.title = name; b.setAttribute("aria-label", (sumMark ? "Cambia in " : "Evidenzia in ") + name);
-      b.onmousedown = (e) => e.preventDefault();
-      b.onclick = () => {
-        if (sumMark) recolorSumMark(sumMark.mapId, sumMark.idx, col);
-        else { store.set("ms.sum.hl", col); highlightSumSel(col); }
-      };
-      pop.append(b);
-    });
+    const mkSwatches = (activeCol, forMark) => {
+      HL_SWATCHES.forEach(([col, name]) => {
+        const b = H("button", "hl-sw sw-" + col + (activeCol === col ? " on" : ""), "");
+        b.type = "button"; b.title = name; b.setAttribute("aria-label", (forMark ? "Cambia in " : "Evidenzia in ") + name);
+        b.onmousedown = (e) => e.preventDefault();
+        b.onclick = () => {
+          if (forMark) recolorSumMark(sumMark.mapId, sumMark.idx, col);
+          else {
+            hlErase = false;
+            store.set("ms.sum.hl", col);
+            if (sumSel) highlightSumSel(col);
+            else syncHlUi();
+          }
+        };
+        pop.append(b);
+      });
+    };
     if (sumMark) {
+      pop.append(H("span", "hl-pop-lbl", "Evidenziazione:"));
+      mkSwatches("", true);
       const rm = H("button", "btn sm", "Rimuovi"); rm.type = "button";
       rm.onmousedown = (e) => e.preventDefault();
       rm.onclick = () => recolorSumMark(sumMark.mapId, sumMark.idx, "");
-      pop.append(rm);
+      const cls = H("button", "ib sm", MS.icon("close", 14)); cls.type = "button"; cls.title = "Chiudi"; cls.setAttribute("aria-label", "Chiudi");
+      cls.onmousedown = (e) => e.preventDefault();
+      cls.onclick = () => { sumMark = null; updateHlPop(); };
+      pop.append(rm, cls);
+    } else if (sumSel) {
+      pop.append(H("span", "hl-pop-lbl", "Evidenzia:"));
+      mkSwatches(prefs.hl, false);
+    } else if (hlMode) {
+      pop.append(H("span", "hl-pop-lbl", hlErase ? "Tocca per togliere:" : "Tocca testo:"));
+      mkSwatches(hlErase ? "" : prefs.hl, false);
+      const er = H("button", "btn sm hl-er-btn" + (hlErase ? " on" : ""), "Togli"); er.type = "button";
+      er.setAttribute("aria-pressed", String(hlErase));
+      er.onmousedown = (e) => e.preventDefault();
+      er.onclick = () => { hlErase = !hlErase; syncHlUi(); };
+      pop.append(er);
+      if (!hlErase) {
+        const uBtn = H("button", "btn sm hl-unit-btn", prefs.unit === "sentence" ? "Frase" : "Parola");
+        uBtn.type = "button"; uBtn.title = "Cambia tra tocco su una parola o su un'intera frase";
+        uBtn.onmousedown = (e) => e.preventDefault();
+        uBtn.onclick = () => { store.set("ms.sum.unit", prefs.unit === "sentence" ? "word" : "sentence"); syncHlUi(); };
+        pop.append(uBtn);
+      }
+      const done = H("button", "btn sm primary", "Fine"); done.type = "button";
+      done.onmousedown = (e) => e.preventDefault();
+      done.onclick = () => { hlMode = false; hlErase = false; syncHlUi(); };
+      pop.append(done);
     }
     pop.hidden = false;
   }
 
-  function refreshSumSelection() {
+  function applyVisHighlight(mapId, start, end, col) {
+    const m = S.p && S.p.maps.find((x) => x.id === mapId);
+    if (!m) return;
+    const base = String(m.summary || "").trim() ? m.summary : MS.autoSummary(m);
+    const next = MS.highlightRange(base, start, end, col || getSumPrefs().hl);
+    sumSel = null; sumMark = null;
+    const sel = window.getSelection(); sel && sel.removeAllRanges();
+    if (next === m.summary) { syncHlUi(); return; }
+    m.summary = next;
+    const box = $("#study"), top = box ? box.scrollTop : 0;
+    commit();
+    renderStudy();
+    if (box) box.scrollTop = top;
+  }
+
+  function refreshSumSelection(fromRelease) {
     if (S.view !== "riassunto" || S.editSummary) { sumSel = null; updateHlPop(); return; }
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
@@ -1080,6 +1228,11 @@
     const body = anc && anc.closest ? anc.closest(".sum-body") : null;
     const vis = body ? domSelToVis(body, r) : null;
     if (vis && body.dataset.mapId) {
+      if (fromRelease && hlMode && !hlErase) {
+        justHighlightedAt = Date.now();
+        applyVisHighlight(body.dataset.mapId, vis.start, vis.end, getSumPrefs().hl);
+        return;
+      }
       sumSel = { mapId: body.dataset.mapId, start: vis.start, end: vis.end };
       sumMark = null;
     } else sumSel = null;
@@ -1087,19 +1240,8 @@
   }
 
   function highlightSumSel(col) {
-    if (!sumSel) { hint("Seleziona prima del testo nel riassunto per evidenziarlo"); return; }
-    const m = S.p && S.p.maps.find((x) => x.id === sumSel.mapId);
-    if (!m) return;
-    const base = String(m.summary || "").trim() ? m.summary : MS.autoSummary(m);
-    const next = MS.highlightRange(base, sumSel.start, sumSel.end, col || getSumPrefs().hl);
-    if (next === m.summary) return;
-    m.summary = next;
-    sumSel = null; sumMark = null;
-    const sel = window.getSelection(); sel && sel.removeAllRanges();
-    const box = $("#study"), top = box ? box.scrollTop : 0;
-    commit();
-    renderStudy();
-    if (box) box.scrollTop = top;
+    if (!sumSel) { hint("Seleziona il testo o attiva Evidenzia per evidenziare al tocco"); return; }
+    applyVisHighlight(sumSel.mapId, sumSel.start, sumSel.end, col || getSumPrefs().hl);
   }
 
   function recolorSumMark(mapId, idx, col) {
@@ -1120,7 +1262,7 @@
   function renderStudy() {
     if (!sumHandlersBound) {
       sumHandlersBound = true;
-      document.addEventListener("selectionchange", refreshSumSelection);
+      document.addEventListener("selectionchange", () => refreshSumSelection(false));
       document.addEventListener("mousedown", (e) => {
         if (S.view !== "riassunto" || !sumMark) return;
         if (!e.target.closest("#hlPop, mark.hl")) { sumMark = null; updateHlPop(); }
@@ -1128,6 +1270,7 @@
     }
     const box = $("#study"); box.textContent = ""; const w = H("div", "wrap");
     sumSel = null; sumMark = null;
+    if (S.view !== "riassunto" || S.editSummary) { hlMode = false; hlErase = false; }
     if (S.view === "riassunto") {
       if (S.sumEditor) { S.sumEditor.flush(); S.sumEditor = null; }
       const prefs = applySumFont(w);
@@ -1169,22 +1312,39 @@
 
       const hlGrp = H("div", "sum-tool-grp");
       HL_SWATCHES.forEach(([col, name]) => {
-        const sw = H("button", "hl-sw sw-" + col + (prefs.hl === col ? " on" : ""), "");
+        const sw = H("button", "hl-sw sw-" + col + (!hlErase && prefs.hl === col ? " on" : ""), "");
         sw.type = "button"; sw.title = "Colore evidenziazione: " + name; sw.setAttribute("aria-label", "Colore " + name);
-        sw.setAttribute("aria-pressed", String(prefs.hl === col));
+        sw.setAttribute("aria-pressed", String(!hlErase && prefs.hl === col));
         sw.onmousedown = (e) => e.preventDefault();
         sw.onclick = () => {
+          hlErase = false;
           store.set("ms.sum.hl", col);
-          hlGrp.querySelectorAll(".hl-sw").forEach((b, k) => { const on = HL_SWATCHES[k][0] === col; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
           if (sumSel) highlightSumSel(col);
+          else syncHlUi();
         };
         hlGrp.append(sw);
       });
-      const hlBtn = H("button", "btn sm sum-hl-btn", MS.icon("highlight", 15) + "<span>Evidenzia</span>");
-      hlBtn.type = "button"; hlBtn.title = "Evidenzia il testo selezionato";
+      const erBtn = H("button", "btn sm hl-er-btn" + (hlMode && hlErase ? " on" : ""), "Togli");
+      erBtn.type = "button"; erBtn.title = "Modalità gomma: tocca un'evidenziazione per toglierla";
+      erBtn.setAttribute("aria-pressed", String(hlMode && hlErase));
+      erBtn.onmousedown = (e) => e.preventDefault();
+      erBtn.onclick = () => {
+        if (hlMode && hlErase) { hlMode = false; hlErase = false; }
+        else { hlMode = true; hlErase = true; }
+        syncHlUi();
+      };
+      const hlBtn = H("button", "btn sm sum-hl-btn" + (hlMode && !hlErase ? " on" : ""), MS.icon("highlight", 15) + "<span>Modalità Evidenzia</span>");
+      hlBtn.type = "button"; hlBtn.title = "Attiva/disattiva evidenziazione al tocco";
+      hlBtn.setAttribute("aria-pressed", String(hlMode));
       hlBtn.onmousedown = (e) => e.preventDefault();
-      hlBtn.onclick = () => highlightSumSel(getSumPrefs().hl);
-      hlGrp.append(hlBtn);
+      hlBtn.onclick = () => {
+        if (sumSel && !hlMode) { highlightSumSel(getSumPrefs().hl); return; }
+        hlMode = !hlMode;
+        if (!hlMode) hlErase = false;
+        else hlErase = false;
+        syncHlUi();
+      };
+      hlGrp.append(erBtn, hlBtn);
       tools.append(fontGrp, hlGrp);
       w.append(tools);
 
@@ -1204,7 +1364,7 @@
           acts.append(only, gm);
         } else if (!S.editSummary) {
           const edBtn = H("button", "btn sm primary", String(m.summary || "").trim() ? "Modifica riassunto" : "Scrivi / personalizza");
-          edBtn.onclick = () => { if (!String(m.summary || "").trim()) m.summary = MS.autoSummary(m); S.editSummary = true; renderStudy(); };
+          edBtn.onclick = () => { if (!String(m.summary || "").trim()) m.summary = MS.autoSummary(m); S.editSummary = true; hlMode = false; hlErase = false; renderStudy(); };
           acts.append(edBtn);
         }
         head.append(acts);
@@ -1223,16 +1383,31 @@
           if (!custom) card.append(H("div", "sum-badge", "Sintesi automatica dai concetti e dai dettagli della mappa"));
           const body = H("div", "detail sum-body", MS.md(custom || MS.autoSummary(m) || "*Nessun contenuto presente.*"));
           body.dataset.mapId = m.id;
-          body.querySelectorAll("a.wl").forEach((a) => (a.onclick = () => wikiJump(a.dataset.wl)));
+          body.querySelectorAll("a.wl").forEach((a) => (a.onclick = (e) => { if (hlMode) { e.preventDefault(); return; } wikiJump(a.dataset.wl); }));
           const marks = [...body.querySelectorAll("mark.hl")];
           marks.forEach((mk, k) => (mk.dataset.hlIdx = String(k)));
-          body.addEventListener("mouseup", () => setTimeout(refreshSumSelection, 0));
-          body.addEventListener("touchend", () => setTimeout(refreshSumSelection, 30));
+          body.addEventListener("mouseup", () => setTimeout(() => refreshSumSelection(true), 0));
+          body.addEventListener("touchend", () => setTimeout(() => refreshSumSelection(true), 40));
           body.addEventListener("click", (e) => {
-            if (e.target.closest("a")) return;
+            if (Date.now() - justHighlightedAt < 250) return;
             const sel = window.getSelection();
             if (sel && !sel.isCollapsed) return;
             const mk = e.target.closest("mark.hl");
+            if (hlMode) {
+              if (e.target.closest("a[href]")) e.preventDefault();
+              if (mk) {
+                const activeCol = getSumPrefs().hl;
+                const sameCol = mk.classList.contains("hl-" + activeCol);
+                recolorSumMark(m.id, Number(mk.dataset.hlIdx), (hlErase || sameCol) ? "" : activeCol);
+                return;
+              }
+              if (!hlErase) {
+                const span = tapVisSpan(body, e.clientX, e.clientY, getSumPrefs().unit);
+                if (span) applyVisHighlight(m.id, span.start, span.end, getSumPrefs().hl);
+              }
+              return;
+            }
+            if (e.target.closest("a")) return;
             if (mk) { sumSel = null; sumMark = { mapId: m.id, idx: Number(mk.dataset.hlIdx) }; updateHlPop(); }
           });
           card.append(body);
@@ -1242,6 +1417,7 @@
       box.append(w);
       const pop = H("div", "hl-pop"); pop.id = "hlPop"; pop.hidden = true;
       box.append(pop);
+      syncHlUi();
       return;
     }
     const quiz = S.view === "ripasso";
