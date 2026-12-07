@@ -292,24 +292,36 @@
     return (a ? a.label : "?") + " " + l.label + (/['’]$/.test(l.label) ? "" : " ") + (b ? b.label : "?");
   };
 
-  /* ── testo ricco: titoletti, **grassetto**, *corsivo*, `codice`, elenchi, citazioni, [testo](https://…), [[Concetto]] ── */
+  /* ── testo ricco: titoletti, **grassetto**, *corsivo*, `codice`, elenchi, citazioni, ![alt](img), [testo](https://…), [[Concetto]] ── */
   MS.esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const SAFE_IMG = /^(?:data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s)]+|(?:\.\.?\/)?[A-Za-z0-9_./-]+\.(?:png|jpe?g|gif|webp|svg))$/i;
   MS.md = (src) => {
     const lines = String(src || "").replace(/\r/g, "").split("\n");
     const inline = (t) => {
-      const codes = [];
+      const codes = [], imgs = [];
       let h = MS.esc(t).replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return "\u0000" + (codes.length - 1) + "\u0000"; });
+      h = h.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (full, a, u) => {
+        if (!SAFE_IMG.test(u)) return full;
+        imgs.push('<img class="md-inl" src="' + u + '" alt="' + a + '"' + (/^data:/i.test(u) ? '' : ' loading="lazy"') + '>');
+        return "\u0001" + (imgs.length - 1) + "\u0001";
+      });
       h = h.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*(?!\s)(.+?)\*/g, "$1<i>$2</i>")
         .replace(/\[\[(.+?)\]\]/g, (_, x) => '<a class="wl" data-wl="' + x + '">' + x + "</a>")
         .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-      return h.replace(/\u0000(\d+)\u0000/g, (_, k) => "<code>" + codes[Number(k)] + "</code>");
+      return h.replace(/\u0001(\d+)\u0001/g, (_, k) => imgs[Number(k)])
+        .replace(/\u0000(\d+)\u0000/g, (_, k) => "<code>" + codes[Number(k)] + "</code>");
     };
     let html = "", para = [], list = null;
     const flush = () => { if (para.length) { html += "<p>" + para.map(inline).join("<br>") + "</p>"; para = []; } };
     const closeList = () => { if (list) { html += "</" + list + ">"; list = null; } };
     for (const ln of lines) {
       let mt;
-      if ((mt = /^(#{1,3})\s+(.+)$/.exec(ln))) { flush(); closeList(); html += "<h" + (mt[1].length + 2) + ">" + inline(mt[2]) + "</h" + (mt[1].length + 2) + ">"; }
+      if ((mt = /^!\[([^\]]*)\]\(([^)\s]+)\)\s*$/.exec(ln)) && SAFE_IMG.test(mt[2])) {
+        flush(); closeList();
+        const alt = MS.esc(mt[1].trim()), u = mt[2].trim();
+        html += '<figure class="md-fig"><img src="' + u + '" alt="' + alt + '"' + (/^data:/i.test(u) ? '' : ' loading="lazy"') + '>' + (alt ? "<figcaption>" + alt + "</figcaption>" : "") + "</figure>";
+      }
+      else if ((mt = /^(#{1,3})\s+(.+)$/.exec(ln))) { flush(); closeList(); html += "<h" + (mt[1].length + 2) + ">" + inline(mt[2]) + "</h" + (mt[1].length + 2) + ">"; }
       else if ((mt = /^\s*[-*•]\s+(.*)$/.exec(ln))) { flush(); if (list !== "ul") { closeList(); html += "<ul>"; list = "ul"; } html += "<li>" + inline(mt[1]) + "</li>"; }
       else if ((mt = /^\s*\d+[.)]\s+(.*)$/.exec(ln))) { flush(); if (list !== "ol") { closeList(); html += "<ol>"; list = "ol"; } html += "<li>" + inline(mt[1]) + "</li>"; }
       else if ((mt = /^>\s?(.*)$/.exec(ln))) { flush(); closeList(); html += "<blockquote>" + inline(mt[1]) + "</blockquote>"; }

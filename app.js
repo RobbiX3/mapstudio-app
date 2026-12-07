@@ -821,7 +821,8 @@
     const sumBtn = H("button", "btn sm primary", "Apri riassunto"); sumBtn.style.marginLeft = "auto"; sumBtn.onclick = () => openSummary(m.id);
     sumHd.append(sumBtn); sumSec.append(sumHd);
     const hasSum = String(m.summary || "").trim().length > 0;
-    sumSec.append(H("div", "kv", hasSum ? esc(String(m.summary).replace(/[#*_`>\[\]]/g, "").slice(0, 140)) + (String(m.summary).length > 140 ? "…" : "") : "Riassunto generato automaticamente dai concetti (puoi anche scriverne uno tuo nella sezione Riassunto)."));
+    const plainSum = String(m.summary || "").replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, a) => a ? "[Figura: " + a + "] " : "").replace(/[#*_`>\[\]]/g, "").trim();
+    sumSec.append(H("div", "kv", hasSum ? esc(plainSum.slice(0, 140)) + (plainSum.length > 140 ? "…" : "") : "Riassunto generato automaticamente dai concetti (puoi anche scriverne uno tuo nella sezione Riassunto)."));
     R_.append(sumSec);
     const l = H("div", "sec"); l.append(H("h4", "", "Controlli"));
     MS.lint(m).forEach(([lv, msg]) => l.append(H("div", "lint " + lv, "<span class='ic'>" + MS.icon(lv === "OK" ? "check" : lv === "INFO" ? "info" : "alert", 16) + "</span><span>" + esc(msg) + "</span>"))); R_.append(l);

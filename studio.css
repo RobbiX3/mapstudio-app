@@ -2105,6 +2105,34 @@ label.f {
   margin: .9em 0
 }
 
+.detail figure.md-fig {
+  margin: 1em auto;
+  padding: 10px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: center;
+  break-inside: avoid;
+}
+
+.detail figure.md-fig img,
+.detail img.md-inl {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: 440px;
+  margin: 0 auto;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.detail figure.md-fig figcaption {
+  margin-top: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
 .muted {
   color: var(--muted)
 }
