@@ -821,7 +821,7 @@
     const sumBtn = H("button", "btn sm primary", "Apri riassunto"); sumBtn.style.marginLeft = "auto"; sumBtn.onclick = () => openSummary(m.id);
     sumHd.append(sumBtn); sumSec.append(sumHd);
     const hasSum = String(m.summary || "").trim().length > 0;
-    const plainSum = String(m.summary || "").replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, a) => a ? "[Figura: " + a + "] " : "").replace(/[#*_`>\[\]]/g, "").trim();
+    const plainSum = String(m.summary || "").replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, a) => a ? "[Figura: " + a + "] " : "").replace(/==(?:[ygpb]:)?/g, "").replace(/[#*_`>\[\]]/g, "").trim();
     sumSec.append(H("div", "kv", hasSum ? esc(plainSum.slice(0, 140)) + (plainSum.length > 140 ? "…" : "") : "Riassunto generato automaticamente dai concetti (puoi anche scriverne uno tuo nella sezione Riassunto)."));
     R_.append(sumSec);
     const l = H("div", "sec"); l.append(H("h4", "", "Controlli"));
@@ -991,12 +991,148 @@
   }
 
   /* ── frasi, ripasso e riassunto ── */
+  const SUM_FONTS = {
+    sans: { label: "Sistema (Sans)", css: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' },
+    serif: { label: "Libro (Serif)", css: 'Georgia, "Charter", "Palatino Linotype", "Times New Roman", serif' },
+    readable: { label: "Leggibile (Tondo)", css: 'Verdana, "Trebuchet MS", "Segoe UI", sans-serif' },
+    mono: { label: "Monospace", css: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace' },
+  };
+  const HL_SWATCHES = [["y", "Giallo"], ["g", "Verde"], ["p", "Rosa"], ["b", "Azzurro"]];
+  const getSumPrefs = () => {
+    const f = store.get("ms.sum.font");
+    const rawSz = store.get("ms.sum.size");
+    const sz = rawSz != null && rawSz !== "" ? Number(rawSz) : 15;
+    const hl = store.get("ms.sum.hl");
+    return {
+      font: SUM_FONTS[f] ? f : "sans",
+      size: Number.isFinite(sz) ? clamp(sz, 13, 22) : 15,
+      hl: HL_SWATCHES.some(([k]) => k === hl) ? hl : "y",
+    };
+  };
+  let sumSel = null, sumMark = null, sumHandlersBound = false;
+
+  function domSelToVis(body, range) {
+    if (!body || !range || range.collapsed) return null;
+    if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return null;
+    const pointOffset = (container, offset) => {
+      const endPos = document.createRange();
+      endPos.setStart(container, offset); endPos.collapse(true);
+      const tw = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (n.parentElement && n.parentElement.closest(".md-fig") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      });
+      let total = 0, n;
+      while ((n = tw.nextNode())) {
+        if (n === container) return total + offset;
+        if (endPos.comparePoint(n, n.length) <= 0) total += n.length;
+        else if (endPos.comparePoint(n, 0) < 0) return total + offset;
+        else break;
+      }
+      return total;
+    };
+    const start = pointOffset(range.startContainer, range.startOffset);
+    const end = pointOffset(range.endContainer, range.endOffset);
+    return end > start ? { start, end } : null;
+  }
+
+  function applySumFont(wrap) {
+    const p = getSumPrefs();
+    wrap.style.setProperty("--sum-font", SUM_FONTS[p.font].css);
+    wrap.style.setProperty("--sum-size", p.size + "px");
+    wrap.dataset.sumFont = p.font;
+    return p;
+  }
+
+  function updateHlPop() {
+    const pop = $("#hlPop");
+    if (!pop) return;
+    if (S.view !== "riassunto" || S.editSummary || (!sumSel && !sumMark)) { pop.hidden = true; return; }
+    pop.textContent = "";
+    const prefs = getSumPrefs();
+    pop.append(H("span", "hl-pop-lbl", sumMark ? "Evidenziazione:" : "Evidenzia:"));
+    HL_SWATCHES.forEach(([col, name]) => {
+      const b = H("button", "hl-sw sw-" + col + (prefs.hl === col && !sumMark ? " on" : ""), "");
+      b.type = "button"; b.title = name; b.setAttribute("aria-label", (sumMark ? "Cambia in " : "Evidenzia in ") + name);
+      b.onmousedown = (e) => e.preventDefault();
+      b.onclick = () => {
+        if (sumMark) recolorSumMark(sumMark.mapId, sumMark.idx, col);
+        else { store.set("ms.sum.hl", col); highlightSumSel(col); }
+      };
+      pop.append(b);
+    });
+    if (sumMark) {
+      const rm = H("button", "btn sm", "Rimuovi"); rm.type = "button";
+      rm.onmousedown = (e) => e.preventDefault();
+      rm.onclick = () => recolorSumMark(sumMark.mapId, sumMark.idx, "");
+      pop.append(rm);
+    }
+    pop.hidden = false;
+  }
+
+  function refreshSumSelection() {
+    if (S.view !== "riassunto" || S.editSummary) { sumSel = null; updateHlPop(); return; }
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      if (sumSel) { sumSel = null; updateHlPop(); }
+      return;
+    }
+    const r = sel.getRangeAt(0);
+    const anc = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement;
+    const body = anc && anc.closest ? anc.closest(".sum-body") : null;
+    const vis = body ? domSelToVis(body, r) : null;
+    if (vis && body.dataset.mapId) {
+      sumSel = { mapId: body.dataset.mapId, start: vis.start, end: vis.end };
+      sumMark = null;
+    } else sumSel = null;
+    updateHlPop();
+  }
+
+  function highlightSumSel(col) {
+    if (!sumSel) { hint("Seleziona prima del testo nel riassunto per evidenziarlo"); return; }
+    const m = S.p && S.p.maps.find((x) => x.id === sumSel.mapId);
+    if (!m) return;
+    const base = String(m.summary || "").trim() ? m.summary : MS.autoSummary(m);
+    const next = MS.highlightRange(base, sumSel.start, sumSel.end, col || getSumPrefs().hl);
+    if (next === m.summary) return;
+    m.summary = next;
+    sumSel = null; sumMark = null;
+    const sel = window.getSelection(); sel && sel.removeAllRanges();
+    const box = $("#study"), top = box ? box.scrollTop : 0;
+    commit();
+    renderStudy();
+    if (box) box.scrollTop = top;
+  }
+
+  function recolorSumMark(mapId, idx, col) {
+    const m = S.p && S.p.maps.find((x) => x.id === mapId);
+    if (!m) return;
+    const base = String(m.summary || "").trim() ? m.summary : MS.autoSummary(m);
+    const next = MS.editHighlight(base, idx, col);
+    sumMark = null; sumSel = null;
+    if (next !== m.summary) {
+      m.summary = next;
+      const box = $("#study"), top = box ? box.scrollTop : 0;
+      commit();
+      renderStudy();
+      if (box) box.scrollTop = top;
+    } else updateHlPop();
+  }
+
   function renderStudy() {
+    if (!sumHandlersBound) {
+      sumHandlersBound = true;
+      document.addEventListener("selectionchange", refreshSumSelection);
+      document.addEventListener("mousedown", (e) => {
+        if (S.view !== "riassunto" || !sumMark) return;
+        if (!e.target.closest("#hlPop, mark.hl")) { sumMark = null; updateHlPop(); }
+      });
+    }
     const box = $("#study"); box.textContent = ""; const w = H("div", "wrap");
+    sumSel = null; sumMark = null;
     if (S.view === "riassunto") {
       if (S.sumEditor) { S.sumEditor.flush(); S.sumEditor = null; }
+      const prefs = applySumFont(w);
       const curId = S.summaryMap || S.mapId || (S.p.maps[0] && S.p.maps[0].id) || "all";
-      w.append(H("h2", "", "Riassunto delle mappe"), H("p", "sub", "Leggi o modifica il riassunto completo di ogni singola mappa: perfetto per ripassare anche da telefono."));
+      w.append(H("h2", "", "Riassunto delle mappe"), H("p", "sub", "Leggi, evidenzia o personalizza il carattere di ogni riassunto: perfetto per ripassare anche da telefono o tablet."));
       const bar = H("div", "bar");
       const sel = H("select"); sel.setAttribute("aria-label", "Scegli la mappa da riassumere");
       sel.append(Object.assign(document.createElement("option"), { value: "all", textContent: "Tutte le mappe (" + S.p.maps.length + ")" }));
@@ -1014,6 +1150,43 @@
         navGrp.append(prev, goMap, next); bar.append(navGrp);
       }
       w.append(bar);
+
+      /* barra lettura: font, dimensione ed evidenziatore */
+      const tools = H("div", "sum-tools");
+      const fontGrp = H("div", "sum-tool-grp");
+      const fontSel = H("select", "sum-font-sel"); fontSel.setAttribute("aria-label", "Carattere del riassunto");
+      Object.entries(SUM_FONTS).forEach(([k, info]) => fontSel.append(Object.assign(document.createElement("option"), { value: k, textContent: info.label })));
+      fontSel.value = prefs.font;
+      fontSel.onchange = () => { store.set("ms.sum.font", fontSel.value); applySumFont(w); };
+      const szMinus = H("button", "btn sm", "A−"); szMinus.type = "button"; szMinus.title = "Riduci dimensione testo"; szMinus.setAttribute("aria-label", "Riduci dimensione testo");
+      const szVal = H("span", "sum-sz", prefs.size + "px");
+      const szPlus = H("button", "btn sm", "A+"); szPlus.type = "button"; szPlus.title = "Aumenta dimensione testo"; szPlus.setAttribute("aria-label", "Aumenta dimensione testo");
+      const setSz = (v) => { const n = clamp(v, 13, 22); store.set("ms.sum.size", String(n)); szVal.textContent = n + "px"; szMinus.disabled = n <= 13; szPlus.disabled = n >= 22; applySumFont(w); };
+      szMinus.disabled = prefs.size <= 13; szPlus.disabled = prefs.size >= 22;
+      szMinus.onclick = () => setSz(getSumPrefs().size - 1);
+      szPlus.onclick = () => setSz(getSumPrefs().size + 1);
+      fontGrp.append(fontSel, szMinus, szVal, szPlus);
+
+      const hlGrp = H("div", "sum-tool-grp");
+      HL_SWATCHES.forEach(([col, name]) => {
+        const sw = H("button", "hl-sw sw-" + col + (prefs.hl === col ? " on" : ""), "");
+        sw.type = "button"; sw.title = "Colore evidenziazione: " + name; sw.setAttribute("aria-label", "Colore " + name);
+        sw.setAttribute("aria-pressed", String(prefs.hl === col));
+        sw.onmousedown = (e) => e.preventDefault();
+        sw.onclick = () => {
+          store.set("ms.sum.hl", col);
+          hlGrp.querySelectorAll(".hl-sw").forEach((b, k) => { const on = HL_SWATCHES[k][0] === col; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+          if (sumSel) highlightSumSel(col);
+        };
+        hlGrp.append(sw);
+      });
+      const hlBtn = H("button", "btn sm sum-hl-btn", MS.icon("highlight", 15) + "<span>Evidenzia</span>");
+      hlBtn.type = "button"; hlBtn.title = "Evidenzia il testo selezionato";
+      hlBtn.onmousedown = (e) => e.preventDefault();
+      hlBtn.onclick = () => highlightSumSel(getSumPrefs().hl);
+      hlGrp.append(hlBtn);
+      tools.append(fontGrp, hlGrp);
+      w.append(tools);
 
       const maps = isSingle ? S.p.maps.filter((m) => m.id === curId) : S.p.maps;
       maps.forEach((m) => {
@@ -1049,12 +1222,26 @@
           const custom = String(m.summary || "").trim();
           if (!custom) card.append(H("div", "sum-badge", "Sintesi automatica dai concetti e dai dettagli della mappa"));
           const body = H("div", "detail sum-body", MS.md(custom || MS.autoSummary(m) || "*Nessun contenuto presente.*"));
+          body.dataset.mapId = m.id;
           body.querySelectorAll("a.wl").forEach((a) => (a.onclick = () => wikiJump(a.dataset.wl)));
+          const marks = [...body.querySelectorAll("mark.hl")];
+          marks.forEach((mk, k) => (mk.dataset.hlIdx = String(k)));
+          body.addEventListener("mouseup", () => setTimeout(refreshSumSelection, 0));
+          body.addEventListener("touchend", () => setTimeout(refreshSumSelection, 30));
+          body.addEventListener("click", (e) => {
+            if (e.target.closest("a")) return;
+            const sel = window.getSelection();
+            if (sel && !sel.isCollapsed) return;
+            const mk = e.target.closest("mark.hl");
+            if (mk) { sumSel = null; sumMark = { mapId: m.id, idx: Number(mk.dataset.hlIdx) }; updateHlPop(); }
+          });
           card.append(body);
         }
         w.append(card);
       });
       box.append(w);
+      const pop = H("div", "hl-pop"); pop.id = "hlPop"; pop.hidden = true;
+      box.append(pop);
       return;
     }
     const quiz = S.view === "ripasso";

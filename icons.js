@@ -33,6 +33,7 @@
     trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
     bold: "M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z",
     italic: "M10 5h8M6 19h8M14 5l-4 14",
+    highlight: "M9 11l-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4",
     heading: "M6 5v14M18 5v14M6 12h12",
     list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
     olist: "M10 6h10M10 12h10M10 18h10M4 5.5l1.5-1v5M4 14h3l-3 4h3",

@@ -292,9 +292,13 @@
     return (a ? a.label : "?") + " " + l.label + (/['’]$/.test(l.label) ? "" : " ") + (b ? b.label : "?");
   };
 
-  /* ── testo ricco: titoletti, **grassetto**, *corsivo*, `codice`, elenchi, citazioni, ![alt](img), [testo](https://…), [[Concetto]] ── */
+  /* ── testo ricco: titoletti, **grassetto**, *corsivo*, ==evidenziato==, `codice`, elenchi, citazioni, ![alt](img), [testo](https://…), [[Concetto]] ── */
   MS.esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const SAFE_IMG = /^(?:data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s)]+|(?:\.\.?\/)?[A-Za-z0-9_./-]+\.(?:png|jpe?g|gif|webp|svg))$/i;
+  const HL_COLORS = { y: 1, g: 1, p: 1, b: 1 };
+  const HL_RE = /==(?:([ygpb]):)?((?:(?!==).)+)==/g;
+  const hlOpen = (col) => (col && col !== "y" && HL_COLORS[col] ? "==" + col + ":" : "==");
+
   MS.md = (src) => {
     const lines = String(src || "").replace(/\r/g, "").split("\n");
     const inline = (t) => {
@@ -307,7 +311,8 @@
       });
       h = h.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*(?!\s)(.+?)\*/g, "$1<i>$2</i>")
         .replace(/\[\[(.+?)\]\]/g, (_, x) => '<a class="wl" data-wl="' + x + '">' + x + "</a>")
-        .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+        .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+        .replace(HL_RE, (_, c, x) => '<mark class="hl hl-' + (c || "y") + '">' + x + "</mark>");
       return h.replace(/\u0001(\d+)\u0001/g, (_, k) => imgs[Number(k)])
         .replace(/\u0000(\d+)\u0000/g, (_, k) => "<code>" + codes[Number(k)] + "</code>");
     };
@@ -331,6 +336,162 @@
     }
     flush(); closeList();
     return html;
+  };
+
+  /* ── evidenziazioni da vista lettura: mappatura tra testo visibile e Markdown ── */
+  const splitLinePrefix = (ln) => {
+    let mt;
+    if ((mt = /^!\[([^\]]*)\]\(([^)\s]+)\)\s*$/.exec(ln)) && SAFE_IMG.test(mt[2])) return null;
+    if (/^---+$/.test(ln.trim()) || !ln.trim()) return null;
+    if ((mt = /^(#{1,3}\s+)(.+)$/.exec(ln))) return { pre: mt[1], body: mt[2] };
+    if ((mt = /^(\s*[-*•]\s+)(.*)$/.exec(ln))) return { pre: mt[1], body: mt[2] };
+    if ((mt = /^(\s*\d+[.)]\s+)(.*)$/.exec(ln))) return { pre: mt[1], body: mt[2] };
+    if ((mt = /^(>\s?)(.*)$/.exec(ln))) return { pre: mt[1], body: mt[2] };
+    return { pre: "", body: ln };
+  };
+
+  const analyzeInline = (raw) => {
+    const n = raw.length, syn = new Uint8Array(n), protectedMask = new Uint8Array(n);
+    const atoms = [], pairs = [], hls = [];
+    const markRange = (a, b, arr) => { for (let i = a; i < b; i++) arr[i] = 1; };
+    const anyProtected = (a, b) => { for (let i = a; i < b; i++) if (protectedMask[i]) return true; return false; };
+    let m;
+    for (const re of [/`([^`]+)`/g]) {
+      while ((m = re.exec(raw))) {
+        markRange(m.index, m.index + m[0].length, protectedMask);
+        syn[m.index] = 1; syn[m.index + m[0].length - 1] = 1;
+        atoms.push({ rawStart: m.index, rawEnd: m.index + m[0].length });
+      }
+    }
+    const imgRe = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
+    while ((m = imgRe.exec(raw))) {
+      if (anyProtected(m.index, m.index + m[0].length) || !SAFE_IMG.test(m[2])) continue;
+      markRange(m.index, m.index + m[0].length, protectedMask);
+      markRange(m.index, m.index + m[0].length, syn);
+    }
+    const wikiRe = /\[\[(.+?)\]\]/g;
+    while ((m = wikiRe.exec(raw))) {
+      if (anyProtected(m.index, m.index + m[0].length)) continue;
+      markRange(m.index, m.index + m[0].length, protectedMask);
+      markRange(m.index, m.index + 2, syn); markRange(m.index + m[0].length - 2, m.index + m[0].length, syn);
+      atoms.push({ rawStart: m.index, rawEnd: m.index + m[0].length });
+    }
+    const linkRe = /\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g;
+    while ((m = linkRe.exec(raw))) {
+      if (anyProtected(m.index, m.index + m[0].length)) continue;
+      markRange(m.index, m.index + m[0].length, protectedMask);
+      syn[m.index] = 1; markRange(m.index + 1 + m[1].length, m.index + m[0].length, syn);
+      atoms.push({ rawStart: m.index, rawEnd: m.index + m[0].length });
+    }
+    const boldRe = /\*\*(.+?)\*\*/g;
+    while ((m = boldRe.exec(raw))) {
+      if (anyProtected(m.index, m.index + 2) || anyProtected(m.index + m[0].length - 2, m.index + m[0].length)) continue;
+      const oA = m.index, oB = m.index + 2, cA = m.index + m[0].length - 2, cB = m.index + m[0].length;
+      markRange(oA, oB, syn); markRange(cA, cB, syn);
+      pairs.push({ oA, oB, cA, cB });
+    }
+    const itRe = /(^|[^*])\*(?!\s)(.+?)\*/g;
+    while ((m = itRe.exec(raw))) {
+      const s = m.index + m[1].length, e = m.index + m[0].length;
+      if (anyProtected(s, s + 1) || anyProtected(e - 1, e) || syn[s] || syn[e - 1]) continue;
+      syn[s] = 1; syn[e - 1] = 1;
+      pairs.push({ oA: s, oB: s + 1, cA: e - 1, cB: e });
+    }
+    const hlRe = new RegExp(HL_RE.source, "g");
+    while ((m = hlRe.exec(raw))) {
+      if (anyProtected(m.index, m.index + 2) || anyProtected(m.index + m[0].length - 2, m.index + m[0].length)) continue;
+      const openLen = m[1] ? 4 : 2;
+      const oA = m.index, oB = m.index + openLen, cA = m.index + m[0].length - 2, cB = m.index + m[0].length;
+      markRange(oA, oB, syn); markRange(cA, cB, syn);
+      hls.push({ oA, oB, cA, cB, color: m[1] || "y" });
+    }
+    const visToRaw = [];
+    for (let i = 0; i < n; i++) if (!syn[i]) visToRaw.push(i);
+    const visLen = visToRaw.length;
+    const rawToVis = (pos) => { let v = 0; for (let i = 0; i < pos; i++) if (!syn[i]) v++; return v; };
+    hls.forEach((h) => { h.visStart = rawToVis(h.oB); h.visEnd = rawToVis(h.cA); });
+    atoms.forEach((a) => { a.visStart = rawToVis(a.rawStart); a.visEnd = rawToVis(a.rawEnd); });
+    return { syn, atoms, pairs, hls, visToRaw, visLen };
+  };
+
+  const applyDisjointHl = (raw, startVis, endVis, color) => {
+    const info = analyzeInline(raw);
+    if (startVis >= endVis || startVis >= info.visLen || endVis <= 0) return raw;
+    const aV = Math.max(0, startVis), bV = Math.min(info.visLen, endVis);
+    let rA = info.visToRaw[aV], rB = info.visToRaw[bV - 1] + 1;
+    info.atoms.forEach((at) => {
+      if (at.visStart < bV && at.visEnd > aV) {
+        rA = Math.min(rA, at.rawStart);
+        rB = Math.max(rB, at.rawEnd);
+      }
+    });
+    const cuts = new Set([rA, rB]);
+    info.pairs.forEach((p) => {
+      const oIn = p.oA >= rA && p.oB <= rB, cIn = p.cA >= rA && p.cB <= rB;
+      if (oIn && !cIn) { cuts.add(p.oA); cuts.add(p.oB); }
+      else if (cIn && !oIn) { cuts.add(p.cA); cuts.add(p.cB); }
+    });
+    const pts = [...cuts].sort((x, y) => x - y);
+    const open = hlOpen(color);
+    let out = raw.slice(0, rA);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const x = pts[i], y = pts[i + 1], chunk = raw.slice(x, y);
+      const isPairDelim = info.pairs.some((p) => (p.oA === x && p.oB === y) || (p.cA === x && p.cB === y));
+      if (!chunk || isPairDelim) out += chunk;
+      else out += open + chunk + "==";
+    }
+    return out + raw.slice(rB);
+  };
+
+  /** Applica evidenziazione colorata a [visStart, visEnd) sul Markdown sorgente. */
+  MS.highlightRange = (src, visStart, visEnd, color) => {
+    const lines = String(src || "").replace(/\r/g, "").split("\n");
+    let cur = 0;
+    const out = lines.map((ln) => {
+      const part = splitLinePrefix(ln);
+      if (!part) return ln;
+      const info = analyzeInline(part.body);
+      const lineStart = cur, lineEnd = cur + info.visLen;
+      cur = lineEnd;
+      if (lineEnd <= visStart || lineStart >= visEnd) return ln;
+      const a = Math.max(0, visStart - lineStart), b = Math.min(info.visLen, visEnd - lineStart);
+      if (a >= b) return ln;
+      const over = info.hls.filter((h) => h.visEnd > a && h.visStart < b);
+      let body = part.body;
+      const spans = [{ a, b, color: color || "y" }];
+      if (over.length) {
+        over.forEach((h) => {
+          if (h.visStart < a) spans.push({ a: h.visStart, b: a, color: h.color });
+          if (h.visEnd > b) spans.push({ a: b, b: h.visEnd, color: h.color });
+        });
+        const dels = [];
+        over.forEach((h) => { dels.push([h.oA, h.oB], [h.cA, h.cB]); });
+        dels.sort((x, y) => y[0] - x[0]).forEach(([x, y]) => { body = body.slice(0, x) + body.slice(y); });
+      }
+      spans.sort((x, y) => y.a - x.a).forEach((s) => { body = applyDisjointHl(body, s.a, s.b, s.color); });
+      return part.pre + body;
+    });
+    return out.join("\n");
+  };
+
+  /** Cambia colore o rimuove (color falsy) l'evidenziazione numero `markIndex` nel Markdown. */
+  MS.editHighlight = (src, markIndex, color) => {
+    const lines = String(src || "").replace(/\r/g, "").split("\n");
+    let seen = 0, done = false;
+    const out = lines.map((ln) => {
+      if (done) return ln;
+      const part = splitLinePrefix(ln);
+      if (!part) return ln;
+      const info = analyzeInline(part.body);
+      if (seen + info.hls.length <= markIndex) { seen += info.hls.length; return ln; }
+      const h = info.hls[markIndex - seen];
+      done = true;
+      let body = part.body;
+      if (!color) body = body.slice(0, h.oA) + body.slice(h.oB, h.cA) + body.slice(h.cB);
+      else body = body.slice(0, h.oA) + hlOpen(color) + body.slice(h.oB);
+      return part.pre + body;
+    });
+    return out.join("\n");
   };
 
   MS.markdown = (p) => {
@@ -397,7 +558,7 @@
         { id: "guard", label: "Regole di sicurezza", group: "Controllo" },
       ],
       links: [{ from: "req", to: "router", label: "viene analizzata dal" }, { from: "router", to: "fts", label: "usa la" }, { from: "router", to: "emb", label: "usa la" },
-        { from: "router", to: "skills", label: "produce un" }, { from: "skills", to: "guard", label: "è filtrato dalle" }],
+      { from: "router", to: "skills", label: "produce un" }, { from: "skills", to: "guard", label: "è filtrato dalle" }],
     };
     const s2 = {
       title: "2. Le competenze e la loro approvazione", focus_question: "Come entra una competenza nel catalogo?", root: "skills",

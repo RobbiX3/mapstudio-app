@@ -18,7 +18,7 @@
     root.className = "dte" + (opts.split ? " split" : "");
     root.innerHTML =
       '<div class="dte-bar" role="toolbar" aria-label="Formattazione">' +
-      [["bold", "Grassetto (Ctrl+B)"], ["italic", "Corsivo (Ctrl+I)"], ["heading", "Titoletto"], ["list", "Elenco puntato"], ["olist", "Elenco numerato"], ["quote", "Citazione"], ["code", "Codice"], ["wiki", "Rimando a un concetto: [[…]] (Ctrl+K)"]]
+      [["bold", "Grassetto (Ctrl+B)"], ["italic", "Corsivo (Ctrl+I)"], ["highlight", "Evidenzia: ==…== (Ctrl+Shift+H)"], ["heading", "Titoletto"], ["list", "Elenco puntato"], ["olist", "Elenco numerato"], ["quote", "Citazione"], ["code", "Codice"], ["wiki", "Rimando a un concetto: [[…]] (Ctrl+K)"]]
         .map(([n, t]) => `<button type="button" class="ib sm" data-cmd="${n}" title="${t}" aria-label="${t}">${MS.icon(n, 16)}</button>`).join("") +
       '<span class="grow"></span>' +
       (opts.split ? "" : `<button type="button" class="ib sm" data-cmd="preview" title="Anteprima" aria-label="Anteprima" aria-pressed="false">${MS.icon("eye", 16)}</button>`) +
@@ -49,7 +49,7 @@
       const out = lines.map((l, i) => (all ? l.replace(re, "") : (re.test(l) ? l : (pre === "1. " ? (i + 1) + ". " : pre) + l))).join("\n"); put(out, a, b, a, a + out.length);
     };
     const cmds = {
-      bold: () => wrap("**"), italic: () => wrap("*"), code: () => wrap("`"),
+      bold: () => wrap("**"), italic: () => wrap("*"), highlight: () => wrap("=="), code: () => wrap("`"),
       heading: () => linePrefix("## ", /^#{1,3}\s+/), list: () => linePrefix("- ", /^\s*[-*•]\s+/), olist: () => linePrefix("1. ", /^\s*\d+[.)]\s+/), quote: () => linePrefix("> ", /^>\s?/),
       wiki: () => { const { s, e } = sel(), t = ta.value.slice(s, e); put("[[" + t + "]]", s, e, s + 2, s + 2 + t.length); suggest(); },
       preview: () => setPreview(!preview), done: () => { flush(); opts.onDone && opts.onDone(value); },
@@ -85,6 +85,7 @@
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); cmds.bold(); }
       else if (mod && e.key.toLowerCase() === "i") { e.preventDefault(); cmds.italic(); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === "h") { e.preventDefault(); cmds.highlight(); }
       else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); cmds.wiki(); }
       else if (mod && e.key === "Enter") { e.preventDefault(); cmds.done(); }
       else if (e.key === "Escape") { e.preventDefault(); cmds.done(); }
