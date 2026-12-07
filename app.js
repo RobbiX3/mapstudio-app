@@ -2455,7 +2455,12 @@
     if (!p) p = MS.demo();
     if (innerWidth < 900) { app.dataset.left = "closed"; app.dataset.right = "closed"; }          // su schermi stretti si parte con la mappa sola
     S.p = p; S.mapId = p.maps[0].id; S.last = snap(); setView("map", true); renderAll(); fit(false, null, true); setDirty(wasDirty);
-    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => { });
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+      const sw = navigator.serviceWorker;
+      let hadCtrl = !!sw.controller;
+      sw.addEventListener("controllerchange", () => { if (hadCtrl && !S.dirty) { hadCtrl = false; location.reload(); } });
+      sw.register("sw.js").then((reg) => reg.update().catch(() => { })).catch(() => { });
+    }
     if (!store.get("ms.seenHelp") && !window.MS_PRELOAD && !gdAuth) { store.set("ms.seenHelp", "1"); setTimeout(() => toast("Prima volta qui? La guida rapida è nel pulsante ?", "Aprila", openHelp, 9000), 800); }
     window.MSApp = { ws: MS.ws, gd: MS.gd, ai: MS.ai, openDriveDialog, openPdfAiDialog, checkDriveRemoteUpdate, S, goto, select, build, fit, commit, curMap, save, setView, relayout, openFiles, importFolderItems, loadProject, svgString };     // per i test e per chi vuole estenderla
     document.addEventListener("visibilitychange", () => { if (!document.hidden) checkDriveRemoteUpdate(false); });
